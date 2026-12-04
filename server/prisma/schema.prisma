@@ -1,0 +1,137 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Session {
+  id                          String   @id @default(cuid())
+  code                        String   @unique
+  name                        String
+  status                      String   @default("WAITING")
+  phase                       String?
+  version                     Int      @default(0)
+  organizerTokenHash          String   @unique
+  currentTurnActivationId     String?
+  selectedParticipantId       String?
+  activeChallengeAssignmentId String?
+  createdAt                   DateTime @default(now())
+  startedAt                   DateTime?
+  finishedAt                  DateTime?
+
+  participants Participant[]
+  turns        Turn[]
+  challenges   Challenge[]
+  assignments  ChallengeAssignment[]
+  operations   GameOperation[]
+  events       GameEvent[]
+}
+
+model Participant {
+  id               String   @id @default(cuid())
+  sessionId        String
+  name             String
+  accessTokenHash  String   @unique
+  connectionStatus String   @default("disconnected")
+  isActive         Boolean  @default(true)
+  joinedAt         DateTime @default(now())
+
+  session     Session               @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  turns       Turn[]
+  assignments ChallengeAssignment[]
+
+  @@index([sessionId, isActive])
+}
+
+model Turn {
+  id            String   @id @default(cuid())
+  sessionId     String
+  participantId String
+  turnNumber    Int
+  createdAt     DateTime @default(now())
+
+  session     Session          @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  participant Participant      @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  activations TurnActivation[]
+
+  @@unique([sessionId, turnNumber])
+}
+
+model TurnActivation {
+  id               String    @id @default(cuid())
+  turnId           String
+  activationNumber Int
+  status           String    @default("ACTIVE")
+  startedAt        DateTime  @default(now())
+  completedAt      DateTime?
+
+  turn        Turn                  @relation(fields: [turnId], references: [id], onDelete: Cascade)
+  assignments ChallengeAssignment[]
+
+  @@unique([turnId, activationNumber])
+}
+
+model Challenge {
+  id          String   @id @default(cuid())
+  sessionId   String
+  title       String
+  description String?
+  category    String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  session     Session               @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  assignments ChallengeAssignment[]
+
+  @@index([sessionId, isActive])
+}
+
+model ChallengeAssignment {
+  id               String    @id @default(cuid())
+  sessionId        String
+  turnActivationId String
+  participantId    String
+  challengeId      String
+  status           String    @default("ASSIGNED")
+  assignedAt       DateTime  @default(now())
+  completedAt      DateTime?
+
+  session        Session        @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  turnActivation TurnActivation @relation(fields: [turnActivationId], references: [id], onDelete: Cascade)
+  participant    Participant    @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  challenge      Challenge      @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, status])
+  @@index([participantId, status])
+  @@index([turnActivationId])
+}
+
+model GameOperation {
+  id          String   @id @default(cuid())
+  sessionId   String
+  operationId String
+  type        String
+  status      String   @default("PROCESSING")
+  result      String?
+  createdAt   DateTime @default(now())
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, operationId])
+}
+
+model GameEvent {
+  id            String   @id @default(cuid())
+  sessionId     String
+  participantId String?
+  eventType     String
+  eventData     String
+  createdAt     DateTime @default(now())
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, createdAt])
+}
