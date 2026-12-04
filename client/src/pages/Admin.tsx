@@ -17,6 +17,7 @@ import {
   createChallenge,
   createSession,
   getSessionSnapshot,
+  importStoredChallenges,
   setChallengeActive,
   updateSessionRounds,
 } from '../services/api';
@@ -50,6 +51,7 @@ export default function Admin() {
   const [challengeTitle, setChallengeTitle] = useState('');
   const [challengeCategory, setChallengeCategory] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [importCode, setImportCode] = useState('');
@@ -151,6 +153,33 @@ export default function Admin() {
       setChallengeTitle('');
       setChallengeCategory('');
       await refresh();
+    } catch (caught) {
+      setError(toMessage(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleImportStoredChallenges() {
+    if (!organizer) {
+      return;
+    }
+
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+
+    try {
+      const result = await importStoredChallenges(
+        organizer.code,
+        organizer.token,
+      );
+      setSnapshot(result.snapshot);
+      setNotice(
+        result.created > 0
+          ? `Se cargaron ${result.created} retos almacenados.`
+          : 'Los retos almacenados ya estaban cargados en esta sesión.',
+      );
     } catch (caught) {
       setError(toMessage(caught));
     } finally {
@@ -510,6 +539,12 @@ export default function Admin() {
           </p>
         ) : null}
 
+        {notice ? (
+          <p className="mt-4 rounded-2xl border border-emerald-400/30 bg-emerald-400/10 p-4 text-sm text-emerald-200">
+            {notice}
+          </p>
+        ) : null}
+
         <section className="mt-8 grid gap-4 sm:grid-cols-3">
           <article className="rounded-3xl border border-white/10 bg-white/5 p-5">
             <p className="text-xs uppercase tracking-[0.25em] text-slate-500">
@@ -619,9 +654,21 @@ export default function Admin() {
           </section>
 
           <section className="rounded-3xl border border-white/10 bg-white/5 p-6">
-            <h2 className="text-xl font-bold text-white">Retos</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-xl font-bold text-white">Retos</h2>
+              <button
+                type="button"
+                onClick={() => void handleImportStoredChallenges()}
+                disabled={busy}
+                className="rounded-xl border border-amber-300/30 bg-amber-400/10 px-4 py-2 text-xs font-bold text-amber-200 transition hover:bg-amber-400/20 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Cargar retos almacenados
+              </button>
+            </div>
             <p className="mt-1 text-sm text-slate-400">
-              Estos retos aparecerán en la ruleta de esta sesión.
+              Estos retos aparecerán en la ruleta de esta sesión. Puedes cargar
+              el catálogo listo incluido en la app y luego desactivar o agregar
+              los que quieras.
             </p>
 
             <form onSubmit={handleAddChallenge} className="mt-4 space-y-3">

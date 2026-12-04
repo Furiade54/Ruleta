@@ -5,6 +5,7 @@ import { buildSnapshotByCode } from '../services/gameSnapshot';
 import {
   createChallenge,
   createSession,
+  importStoredChallenges,
   registerParticipant,
   setChallengeActive,
   updateSessionRounds,
@@ -141,6 +142,22 @@ router.post(
         category: challenge.category,
         isActive: challenge.isActive,
       },
+    });
+  }),
+);
+
+router.post(
+  '/:code/challenges/stored',
+  asyncRoute(async (request, response) => {
+    const token = requireBearerToken(request);
+    const result = await importStoredChallenges(
+      requireParam(request, 'code'),
+      token,
+    );
+
+    response.json({
+      created: result.created,
+      snapshot: result.snapshot,
     });
   }),
 );

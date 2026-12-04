@@ -1,4 +1,5 @@
 import type { SessionSnapshot } from '@ruleta/shared';
+import { STORED_CHALLENGES } from '../data/storedChallenges';
 import { prisma } from '../lib/prisma';
 import { generateSecret, generateSessionCode, hashToken } from '../lib/tokens';
 import { HttpError } from '../http/errors';
@@ -190,6 +191,44 @@ export async function createChallenge(
   await refreshReadiness(session.id);
 
   return challenge;
+}
+
+export async function importStoredChallenges(code: string, token: string) {
+  const session = await authenticateOrganizer(code, token);
+
+  const existing = await prisma.challenge.findMany({
+    where: { sessionId: session.id },
+    select: { title: true },
+  });
+  const existingTitles = new Set(
+    existing.map((challenge) => challenge.title.trim().toLowerCase()),
+  );
+
+  const toCreate = STORED_CHALLENGES.filter(
+    (challenge) => !existingTitles.has(challenge.title.trim().toLowerCase()),
+  );
+
+  if (toCreate.length > 0) {
+    await prisma.$transaction(
+      toCreate.map((challenge) =>
+        prisma.challenge.create({
+          data: {
+            sessionId: session.id,
+            title: challenge.title,
+            description: challenge.description,
+            category: challenge.category,
+          },
+        }),
+      ),
+    );
+  }
+
+  await refreshReadiness(session.id);
+
+  const snapshot = await buildSnapshotById(session.id);
+  emitSnapshot(session.id, snapshot);
+
+  return { created: toCreate.length, snapshot };
 }
 
 export async function setChallengeActive(

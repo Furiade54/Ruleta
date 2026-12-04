@@ -157,3 +157,18 @@ export async function setChallengeActive(
   );
   return data.challenge;
 }
+
+export async function importStoredChallenges(
+  code: string,
+  organizerToken: string,
+): Promise<{ created: number; snapshot: SessionSnapshot }> {
+  return request<{ created: number; snapshot: SessionSnapshot }>(
+    `/api/sessions/${encodeURIComponent(code)}/challenges/stored`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${organizerToken}`,
+      },
+    },
+  );
+}
