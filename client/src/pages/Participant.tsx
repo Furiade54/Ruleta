@@ -24,6 +24,9 @@ function getStatusMessage(
     case 'FINISHED':
       return 'El juego terminó. ¡Gracias por participar!';
     case 'PLAYING':
+      if (snapshot.session.phase === 'VOTING') {
+        return 'Votación en curso: califica al participante desde tu celular.';
+      }
       if (snapshot.selectedParticipantId === participantId) {
         return '¡Fuiste seleccionado! Es momento de girar la ruleta de retos.';
       }
@@ -47,7 +50,13 @@ export default function Participant() {
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
+  const [selectedScore, setSelectedScore] = useState<number | null>(null);
   const socketRef = useRef<Socket | null>(null);
+  const votingAssignmentId = snapshot?.voting?.assignmentId ?? null;
+
+  useEffect(() => {
+    setSelectedScore(null);
+  }, [votingAssignmentId]);
 
   const refresh = useCallback(async () => {
     if (!sessionCode) {
@@ -156,6 +165,42 @@ export default function Participant() {
     });
   }
 
+  async function handleVote() {
+    const socket = socketRef.current;
+    if (!socket || !selectedScore) {
+      return;
+    }
+
+    setActionBusy(true);
+    setActionError(null);
+
+    await new Promise<void>((resolve) => {
+      socket.emit(
+        SOCKET_EVENTS.voteSubmit,
+        { operationId: crypto.randomUUID(), score: selectedScore },
+        (response: {
+          ok: boolean;
+          data?: { snapshot: SessionSnapshot };
+          error?: { code: string; message: string };
+        }) => {
+          setActionBusy(false);
+          if (!response.ok) {
+            setActionError(
+              response.error?.message ?? 'No se pudo registrar el voto.',
+            );
+            resolve();
+            return;
+          }
+          if (response.data?.snapshot) {
+            setSnapshot(response.data.snapshot);
+          }
+          setSelectedScore(null);
+          resolve();
+        },
+      );
+    });
+  }
+
   if (!stored) {
     return (
       <main className="flex min-h-screen flex-col items-center justify-center gap-6 bg-slate-950 px-6 text-center">
@@ -187,6 +232,25 @@ export default function Participant() {
     snapshot.session.phase === 'SPIN_CHALLENGE' &&
     snapshot.selectedParticipantId === participantId;
   const canSpin = canSpinParticipants || canSpinChallenge;
+  const voting = snapshot?.voting ?? null;
+  const isEvaluated = Boolean(
+    voting && voting.participantId === participantId,
+  );
+  const myVoter = voting?.voters.find(
+    (voter) => voter.participantId === participantId,
+  );
+  const hasVoted = Boolean(myVoter?.hasVoted);
+  const canVote = Boolean(
+    voting &&
+      snapshot?.session.status === 'PLAYING' &&
+      snapshot.session.phase === 'VOTING' &&
+      myVoter &&
+      !myVoter.hasVoted &&
+      !isEvaluated,
+  );
+  const myRanking = snapshot?.rankings.overall.find(
+    (entry) => entry.participantId === participantId,
+  );
 
   return (
     <main className="flex min-h-screen flex-col items-center justify-center gap-8 bg-slate-950 px-6 py-12 text-center">
@@ -200,24 +264,101 @@ export default function Participant() {
         <p className="mt-3 max-w-sm text-slate-400">{message}</p>
       </div>
 
-      <button
-        type="button"
-        onClick={() => void handleSpin()}
-        disabled={!canSpin || actionBusy}
-        className={`h-44 w-44 rounded-full border-8 text-xl font-black transition ${
-          canSpin
-            ? 'border-amber-300 bg-amber-400/20 text-amber-100 hover:bg-amber-400/30'
-            : 'border-amber-300/30 bg-amber-400/10 text-amber-200/50'
-        } disabled:cursor-not-allowed`}
-      >
-        {actionBusy
-          ? 'Girando…'
-          : canSpinChallenge
-            ? 'Girar reto'
-            : canSpinParticipants
-              ? 'Girar ruleta'
-              : 'Espera'}
-      </button>
+      {voting ? (
+        <section className="w-full max-w-sm rounded-3xl border border-white/10 bg-white/5 p-6">
+          <p className="text-xs font-semibold uppercase tracking-[0.3em] text-amber-300">
+            Votación en curso
+          </p>
+          <p className="mt-3 text-2xl font-black text-white">
+            {voting.participantName}
+          </p>
+          <p className="mt-1 text-lg font-bold text-amber-200">
+            {voting.challengeTitle}
+          </p>
+
+          {isEvaluated ? (
+            <p className="mt-6 rounded-2xl border border-amber-300/30 bg-amber-400/10 p-4 text-sm text-amber-100">
+              No puedes votarte a ti mismo. Espera la calificación de los demás.
+            </p>
+          ) : hasVoted ? (
+            <p className="mt-6 rounded-2xl border border-emerald-300/30 bg-emerald-400/10 p-4 text-sm text-emerald-100">
+              Voto registrado. Esperando a los demás…
+            </p>
+          ) : canVote ? (
+            <div className="mt-6">
+              <p className="text-sm font-semibold text-slate-300">
+                ¿Cuántas estrellas le das?
+              </p>
+              <div className="mt-3 grid grid-cols-5 gap-2">
+                {Array.from({ length: 10 }, (_, index) => index + 1).map(
+                  (value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => setSelectedScore(value)}
+                      className={`flex h-14 flex-col items-center justify-center rounded-2xl border text-lg font-black transition ${
+                        selectedScore !== null && value <= selectedScore
+                          ? 'border-amber-300 bg-amber-400/20 text-amber-200'
+                          : 'border-white/10 bg-slate-900/60 text-slate-400'
+                      }`}
+                    >
+                      <span className="text-xl leading-none">★</span>
+                      <span className="text-[10px] font-semibold">{value}</span>
+                    </button>
+                  ),
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleVote()}
+                disabled={!selectedScore || actionBusy}
+                className="mt-4 w-full rounded-2xl bg-amber-400 px-5 py-3 text-base font-black text-slate-950 transition hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {actionBusy
+                  ? 'Enviando…'
+                  : selectedScore
+                    ? `Enviar ${selectedScore} estrellas`
+                    : 'Elige una nota'}
+              </button>
+            </div>
+          ) : (
+            <p className="mt-6 rounded-2xl border border-white/10 bg-slate-900/60 p-4 text-sm text-slate-300">
+              Esperando a que se habilite tu voto…
+            </p>
+          )}
+
+          <p className="mt-4 text-xs uppercase tracking-[0.2em] text-slate-500">
+            {voting.votesReceived} de {voting.votesRequired} votos
+          </p>
+        </section>
+      ) : (
+        <button
+          type="button"
+          onClick={() => void handleSpin()}
+          disabled={!canSpin || actionBusy}
+          className={`h-44 w-44 rounded-full border-8 text-xl font-black transition ${
+            canSpin
+              ? 'border-amber-300 bg-amber-400/20 text-amber-100 hover:bg-amber-400/30'
+              : 'border-amber-300/30 bg-amber-400/10 text-amber-200/50'
+          } disabled:cursor-not-allowed`}
+        >
+          {actionBusy
+            ? 'Girando…'
+            : canSpinChallenge
+              ? 'Girar reto'
+              : canSpinParticipants
+                ? 'Girar ruleta'
+                : 'Espera'}
+        </button>
+      )}
+
+      {myRanking ? (
+        <p className="rounded-2xl border border-white/10 bg-white/5 px-5 py-3 text-sm text-slate-300">
+          Tu puesto: <strong className="text-white">#{myRanking.position}</strong> ·{' '}
+          <strong className="text-amber-200">{myRanking.totalPoints}</strong> puntos
+          · promedio {myRanking.average}
+        </p>
+      ) : null}
 
       <p className="max-w-xs text-xs text-slate-500">
         El servidor habilita el botón solo cuando es tu turno. La autorización

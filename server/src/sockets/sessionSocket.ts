@@ -7,6 +7,8 @@ import { hashToken } from '../lib/tokens';
 import { emitParticipantUpdated } from '../realtime/hub';
 import { sessionRooms } from '../realtime/rooms';
 import {
+  annulParticipation,
+  closeVoting,
   finishGame,
   pauseGame,
   resolveChallenge,
@@ -14,6 +16,7 @@ import {
   spinChallenge,
   spinParticipants,
   startGame,
+  submitVote,
 } from '../services/gameService';
 import { buildSnapshotByCode } from '../services/gameSnapshot';
 
@@ -32,6 +35,14 @@ const resolveChallengeSchema = operationSchema.extend({
   assignmentId: z.string().trim().min(1),
   resolution: z.enum(['COMPLETED', 'SKIPPED', 'REASSIGN']),
   challengeId: z.string().trim().min(1).optional(),
+});
+
+const voteSchema = operationSchema.extend({
+  score: z.number().int().min(1).max(10),
+});
+
+const annulSchema = operationSchema.extend({
+  reason: z.string().trim().min(1).max(200),
 });
 
 interface AckResponse {
@@ -220,6 +231,35 @@ export function registerSessionSocket(io: Server): void {
         const sessionId = requireAdminSession(socket);
         const input = operationSchema.parse(payload);
         return finishGame(sessionId, input.operationId);
+      });
+    });
+
+    socket.on(SOCKET_EVENTS.voteSubmit, (payload: unknown, ack?: Ack) => {
+      void runSocketAction(ack, () => {
+        const { sessionId, participantId } = requireParticipantSession(socket);
+        const input = voteSchema.parse(payload);
+        return submitVote(
+          sessionId,
+          participantId,
+          input.score,
+          input.operationId,
+        );
+      });
+    });
+
+    socket.on(SOCKET_EVENTS.votingClose, (payload: unknown, ack?: Ack) => {
+      void runSocketAction(ack, () => {
+        const sessionId = requireAdminSession(socket);
+        const input = operationSchema.parse(payload);
+        return closeVoting(sessionId, input.operationId);
+      });
+    });
+
+    socket.on(SOCKET_EVENTS.participationAnnul, (payload: unknown, ack?: Ack) => {
+      void runSocketAction(ack, () => {
+        const sessionId = requireAdminSession(socket);
+        const input = annulSchema.parse(payload);
+        return annulParticipation(sessionId, input.reason, input.operationId);
       });
     });
 

@@ -26,7 +26,9 @@ function statusMessage(snapshot: SessionSnapshot | null): string {
     case 'READY':
       return 'Todo listo. El organizador iniciará el juego.';
     case 'PLAYING':
-      return 'Juego en curso.';
+      return snapshot.session.phase === 'VOTING'
+        ? 'Votación en curso. Califica desde tu celular.'
+        : 'Juego en curso.';
     case 'PAUSED':
       return 'Juego pausado.';
     case 'FINISHED':
@@ -44,6 +46,10 @@ export default function Display() {
   const [soundEnabled, setSoundEnabled] = useState(false);
   const [participantSpin, setParticipantSpin] = useState<WheelSpin | null>(null);
   const [challengeSpin, setChallengeSpin] = useState<WheelSpin | null>(null);
+  const [closedScore, setClosedScore] = useState<{
+    participantId: string;
+    score: number;
+  } | null>(null);
   const [layoutResetToken, setLayoutResetToken] = useState(0);
   const screenRef = useRef<HTMLElement | null>(null);
 
@@ -88,6 +94,18 @@ export default function Display() {
         durationMs: payload.animationDuration,
       });
     };
+    const onVotingStarted = () => {
+      setClosedScore(null);
+    };
+    const onVotingClosed = (payload: {
+      participantId: string;
+      score: number;
+    }) => {
+      setClosedScore({
+        participantId: payload.participantId,
+        score: payload.score,
+      });
+    };
 
     setParticipantSpin(null);
     setChallengeSpin(null);
@@ -106,6 +124,8 @@ export default function Display() {
         socket.on(SOCKET_EVENTS.wheelResult, onWheelResult);
         socket.on(SOCKET_EVENTS.challengeAssigned, onChallengeAssigned);
         socket.on(SOCKET_EVENTS.challengeReassigned, onChallengeAssigned);
+        socket.on(SOCKET_EVENTS.votingStarted, onVotingStarted);
+        socket.on(SOCKET_EVENTS.votingClosed, onVotingClosed);
         socket.on(SOCKET_EVENTS.stateSync, (next: SessionSnapshot) =>
           setSnapshot(next),
         );
@@ -183,6 +203,12 @@ export default function Display() {
   const turnHolder = participants.find(
     (participant) => participant.id === snapshot?.turnHolderId,
   );
+  const voting = snapshot?.voting ?? null;
+  const closedParticipant = participants.find(
+    (participant) => participant.id === closedScore?.participantId,
+  );
+  const overallTop = snapshot?.rankings.overall.slice(0, 5) ?? [];
+  const roundTop = snapshot?.rankings.round[0];
 
   return (
     <main
@@ -306,6 +332,36 @@ export default function Display() {
               </p>
             </div>
           </DraggableBlock>
+
+          <div className="w-full rounded-3xl border border-white/15 bg-slate-950/70 p-4 backdrop-blur">
+            <p className="text-center text-xs font-semibold uppercase tracking-[0.3em] text-amber-300">
+              Ranking general
+            </p>
+            <ol className="mt-3 space-y-1 text-sm text-white/90">
+              {overallTop.length === 0 ? (
+                <li className="text-center text-white/50">Sin puntajes aún</li>
+              ) : (
+                overallTop.map((entry) => (
+                  <li
+                    key={entry.participantId}
+                    className="flex items-center justify-between gap-2"
+                  >
+                    <span>
+                      #{entry.position} {entry.name}
+                    </span>
+                    <span className="font-bold text-amber-200">
+                      {entry.totalPoints}
+                    </span>
+                  </li>
+                ))
+              )}
+            </ol>
+            {roundTop ? (
+              <p className="mt-2 text-center text-xs text-white/60">
+                Mejor de la ronda: {roundTop.name} ({roundTop.totalPoints})
+              </p>
+            ) : null}
+          </div>
         </div>
       </section>
 
@@ -334,7 +390,28 @@ export default function Display() {
           )}
         </div>
 
-        {selectedParticipant ? (
+        {voting ? (
+          <motion.div
+            key={`voting-${voting.assignmentId}`}
+            initial={{ opacity: 0, y: 28, scale: 0.94 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ type: 'spring', stiffness: 200, damping: 20 }}
+            className="rounded-3xl border border-sky-300/40 bg-slate-950/80 px-10 py-5 text-center shadow-[0_0_80px_rgba(56,189,248,0.22)] backdrop-blur"
+          >
+            <p className="text-sm font-semibold uppercase tracking-[0.45em] text-sky-300">
+              Votación en curso
+            </p>
+            <p className="mt-1 text-[clamp(2.25rem,5vw,4.5rem)] font-black leading-none text-white drop-shadow-lg">
+              {voting.participantName}
+            </p>
+            <p className="mt-2 text-[clamp(1.25rem,2.4vw,2.5rem)] font-bold leading-tight text-amber-200 drop-shadow">
+              {voting.challengeTitle}
+            </p>
+            <p className="mt-3 text-xl font-semibold text-white/80">
+              {voting.votesReceived} de {voting.votesRequired} votos
+            </p>
+          </motion.div>
+        ) : selectedParticipant ? (
           <motion.div
             key={selectedParticipant.id}
             initial={{ opacity: 0, y: 28, scale: 0.94 }}
@@ -361,6 +438,12 @@ export default function Display() {
         ) : turnHolder && snapshot?.session.status === 'PLAYING' ? (
           <p className="text-xl font-bold text-white drop-shadow">
             Turno de: {turnHolder.name}
+          </p>
+        ) : null}
+
+        {closedScore && closedParticipant ? (
+          <p className="text-xl font-bold text-emerald-200 drop-shadow">
+            Puntaje de {closedParticipant.name}: {closedScore.score} puntos
           </p>
         ) : null}
 

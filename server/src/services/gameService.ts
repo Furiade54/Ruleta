@@ -58,6 +58,10 @@ async function persistGameState(
     selectedParticipantId: next.session.selectedParticipantId,
     activeChallengeAssignmentId: next.session.activeChallengeAssignmentId,
     currentRound: next.session.currentRound,
+    roundEligibleIdsJson:
+      next.session.roundEligibleIds === null
+        ? null
+        : JSON.stringify(next.session.roundEligibleIds),
   };
 
   if (next.session.status === 'PLAYING' && previous.session.status === 'READY') {
@@ -125,6 +129,9 @@ async function persistGameState(
 
   for (const assignment of next.assignments) {
     const before = previousAssignments.get(assignment.id);
+    const voterIdsJson =
+      assignment.voterIds === null ? null : JSON.stringify(assignment.voterIds);
+
     if (!before) {
       await tx.challengeAssignment.create({
         data: {
@@ -134,19 +141,68 @@ async function persistGameState(
           participantId: assignment.participantId,
           challengeId: assignment.challengeId,
           status: assignment.status,
+          score: assignment.score,
+          votesCount: assignment.votesCount,
+          voterIdsJson,
+          cancelReason: assignment.cancelReason,
+          cancelledAt: assignment.status === 'ANNULLED' ? now : null,
           assignedAt: now,
           completedAt: assignment.status === 'ASSIGNED' ? null : now,
         },
       });
-    } else if (before.status !== assignment.status) {
-      await tx.challengeAssignment.update({
-        where: { id: assignment.id },
-        data: {
+    } else {
+      const changed =
+        before.status !== assignment.status ||
+        before.score !== assignment.score ||
+        before.votesCount !== assignment.votesCount ||
+        before.cancelReason !== assignment.cancelReason ||
+        JSON.stringify(before.voterIds) !== JSON.stringify(assignment.voterIds);
+
+      if (changed) {
+        const data: Prisma.ChallengeAssignmentUpdateInput = {
           status: assignment.status,
+          score: assignment.score,
+          votesCount: assignment.votesCount,
+          voterIdsJson,
+          cancelReason: assignment.cancelReason,
           completedAt: assignment.status === 'ASSIGNED' ? null : now,
-        },
-      });
+        };
+
+        if (
+          assignment.status === 'ANNULLED' &&
+          before.status !== 'ANNULLED'
+        ) {
+          data.cancelledAt = now;
+        }
+
+        await tx.challengeAssignment.update({
+          where: { id: assignment.id },
+          data,
+        });
+      }
     }
+  }
+
+  const previousVotes = new Set(
+    previous.votes.map(
+      (vote) => `${vote.assignmentId}:${vote.voterParticipantId}`,
+    ),
+  );
+
+  for (const vote of next.votes) {
+    const key = `${vote.assignmentId}:${vote.voterParticipantId}`;
+    if (previousVotes.has(key)) {
+      continue;
+    }
+
+    await tx.vote.create({
+      data: {
+        sessionId: next.session.id,
+        assignmentId: vote.assignmentId,
+        voterParticipantId: vote.voterParticipantId,
+        score: vote.score,
+      },
+    });
   }
 
   for (const event of events) {
@@ -341,5 +397,44 @@ export async function finishGame(
     requireOperationId(operationId),
     'FINISH_GAME',
     { type: 'FINISH' },
+  );
+}
+
+export async function submitVote(
+  sessionId: string,
+  voterId: string,
+  score: number,
+  operationId: string,
+): Promise<{ snapshot: SessionSnapshot }> {
+  return applyGameAction(
+    sessionId,
+    requireOperationId(operationId),
+    'SUBMIT_VOTE',
+    { type: 'VOTE_SUBMIT', voterId, score },
+  );
+}
+
+export async function closeVoting(
+  sessionId: string,
+  operationId: string,
+): Promise<{ snapshot: SessionSnapshot }> {
+  return applyGameAction(
+    sessionId,
+    requireOperationId(operationId),
+    'CLOSE_VOTING',
+    { type: 'CLOSE_VOTING' },
+  );
+}
+
+export async function annulParticipation(
+  sessionId: string,
+  reason: string,
+  operationId: string,
+): Promise<{ snapshot: SessionSnapshot }> {
+  return applyGameAction(
+    sessionId,
+    requireOperationId(operationId),
+    'CANCEL_PARTICIPATION',
+    { type: 'CANCEL_PARTICIPATION', reason },
   );
 }

@@ -16,6 +16,7 @@ model Session {
   version                     Int      @default(0)
   totalRounds                 Int      @default(1)
   currentRound                Int      @default(1)
+  roundEligibleIdsJson        String?
   organizerTokenHash          String   @unique
   currentTurnActivationId     String?
   selectedParticipantId       String?
@@ -28,6 +29,7 @@ model Session {
   turns        Turn[]
   challenges   Challenge[]
   assignments  ChallengeAssignment[]
+  votes        Vote[]
   operations   GameOperation[]
   events       GameEvent[]
 }
@@ -44,6 +46,7 @@ model Participant {
   session     Session               @relation(fields: [sessionId], references: [id], onDelete: Cascade)
   turns       Turn[]
   assignments ChallengeAssignment[]
+  votes       Vote[]
 
   @@index([sessionId, isActive])
 }
@@ -99,6 +102,11 @@ model ChallengeAssignment {
   participantId    String
   challengeId      String
   status           String    @default("ASSIGNED")
+  score            Float?
+  votesCount       Int?
+  voterIdsJson     String?
+  cancelReason     String?
+  cancelledAt      DateTime?
   assignedAt       DateTime  @default(now())
   completedAt      DateTime?
 
@@ -106,10 +114,27 @@ model ChallengeAssignment {
   turnActivation TurnActivation @relation(fields: [turnActivationId], references: [id], onDelete: Cascade)
   participant    Participant    @relation(fields: [participantId], references: [id], onDelete: Cascade)
   challenge      Challenge      @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+  votes          Vote[]
 
   @@index([sessionId, status])
   @@index([participantId, status])
   @@index([turnActivationId])
+}
+
+model Vote {
+  id                 String   @id @default(cuid())
+  sessionId          String
+  assignmentId       String
+  voterParticipantId String
+  score              Int
+  createdAt          DateTime @default(now())
+
+  session    Session             @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  assignment ChallengeAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  voter      Participant         @relation(fields: [voterParticipantId], references: [id], onDelete: Cascade)
+
+  @@unique([assignmentId, voterParticipantId])
+  @@index([sessionId, createdAt])
 }
 
 model GameOperation {

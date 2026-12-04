@@ -301,6 +301,21 @@ export default function Admin() {
     });
   }
 
+  async function handleCloseVoting() {
+    await sendAction(SOCKET_EVENTS.votingClose);
+  }
+
+  async function handleAnnulParticipation() {
+    const reason = window.prompt(
+      'Motivo de la anulación (obligatorio):',
+      'La votación no pudo completarse',
+    );
+    if (!reason || !reason.trim()) {
+      return;
+    }
+    await sendAction(SOCKET_EVENTS.participationAnnul, { reason: reason.trim() });
+  }
+
   function participantBadge(participant: ParticipantView): {
     label: string;
     className: string;
@@ -737,7 +752,82 @@ export default function Admin() {
                 </p>
               ) : null}
 
-              {snapshot.activeChallenge ? (
+              {snapshot.voting ? (
+                <div className="mt-4">
+                  <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
+                    Votación en curso
+                  </p>
+                  <p className="mt-1 text-xl font-bold text-amber-200">
+                    {snapshot.voting.participantName}
+                  </p>
+                  <p className="text-sm text-slate-300">
+                    {snapshot.voting.challengeTitle}
+                  </p>
+
+                  <ul className="mt-3 space-y-2">
+                    {snapshot.voting.voters.map((voter) => (
+                      <li
+                        key={voter.participantId}
+                        className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-slate-900/50 px-3 py-2 text-sm"
+                      >
+                        <span className="flex items-center gap-2 text-slate-200">
+                          <span
+                            className={`h-2 w-2 rounded-full ${
+                              voter.hasVoted ? 'bg-emerald-400' : 'bg-slate-600'
+                            }`}
+                          />
+                          {voter.name}
+                          {!voter.isActive ? (
+                            <span className="text-xs text-slate-500">
+                              (inactivo)
+                            </span>
+                          ) : voter.connectionStatus !== 'connected' ? (
+                            <span className="text-xs text-slate-500">
+                              (sin conexión)
+                            </span>
+                          ) : null}
+                        </span>
+                        <span
+                          className={`text-xs font-semibold ${
+                            voter.hasVoted ? 'text-emerald-200' : 'text-slate-400'
+                          }`}
+                        >
+                          {voter.hasVoted ? 'Votó' : 'Pendiente'}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+
+                  <p className="mt-3 text-sm font-semibold text-white">
+                    {snapshot.voting.votesReceived} de{' '}
+                    {snapshot.voting.votesRequired} votos
+                  </p>
+
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={
+                        actionBusy ||
+                        snapshot.voting.votesReceived <
+                          snapshot.voting.votesRequired
+                      }
+                      onClick={() => void handleCloseVoting()}
+                      className="rounded-xl bg-emerald-400 px-4 py-2 text-sm font-black text-slate-950 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      Cerrar votación
+                    </button>
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={() => void handleAnnulParticipation()}
+                      className="rounded-xl border border-rose-300/30 px-4 py-2 text-sm font-semibold text-rose-200 disabled:opacity-40"
+                    >
+                      Anular participación
+                    </button>
+                  </div>
+                </div>
+              ) : snapshot.activeChallenge &&
+                snapshot.session.phase === 'CHALLENGE_ACTIVE' ? (
                 <div className="mt-4">
                   <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
                     Reto asignado
@@ -786,6 +876,91 @@ export default function Admin() {
               )}
             </div>
           ) : null}
+        </section>
+
+        <section className="mt-8 grid gap-4 lg:grid-cols-3">
+          <article className="rounded-3xl border border-white/10 bg-white/5 p-6">
+            <h2 className="text-lg font-bold text-white">Ranking de la ronda</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Ronda {snapshot?.session.currentRound ?? 1} · solo participaciones
+              puntuables
+            </p>
+            <ul className="mt-4 space-y-2">
+              {(snapshot?.rankings.round ?? []).length === 0 ? (
+                <li className="rounded-2xl border border-dashed border-white/10 p-4 text-sm text-slate-500">
+                  Aún no hay puntajes en esta ronda.
+                </li>
+              ) : (
+                snapshot?.rankings.round.map((entry) => (
+                  <li
+                    key={entry.participantId}
+                    className="flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-slate-950/40 px-4 py-2 text-sm"
+                  >
+                    <span className="font-semibold text-white">
+                      #{entry.position} {entry.name}
+                    </span>
+                    <span className="text-amber-200">
+                      {entry.totalPoints} pts · prom. {entry.average}
+                    </span>
+                  </li>
+                ))
+              )}
+            </ul>
+          </article>
+
+          <article className="rounded-3xl border border-white/10 bg-white/5 p-6">
+            <h2 className="text-lg font-bold text-white">Ranking general</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Puntos acumulados entre rondas
+            </p>
+            <ul className="mt-4 space-y-2">
+              {(snapshot?.rankings.overall ?? []).length === 0 ? (
+                <li className="rounded-2xl border border-dashed border-white/10 p-4 text-sm text-slate-500">
+                  Aún no hay puntajes acumulados.
+                </li>
+              ) : (
+                snapshot?.rankings.overall.map((entry) => (
+                  <li
+                    key={entry.participantId}
+                    className="flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-slate-950/40 px-4 py-2 text-sm"
+                  >
+                    <span className="font-semibold text-white">
+                      #{entry.position} {entry.name}
+                    </span>
+                    <span className="text-amber-200">
+                      {entry.totalPoints} pts · prom. {entry.average}
+                    </span>
+                  </li>
+                ))
+              )}
+            </ul>
+          </article>
+
+          <article className="rounded-3xl border border-white/10 bg-white/5 p-6">
+            <h2 className="text-lg font-bold text-white">Sin puntaje</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Retos saltados, turnos omitidos y anulaciones
+            </p>
+            <ul className="mt-4 space-y-2">
+              {(snapshot?.rankings.unscored ?? []).length === 0 ? (
+                <li className="rounded-2xl border border-dashed border-white/10 p-4 text-sm text-slate-500">
+                  Todos tienen puntaje registrado.
+                </li>
+              ) : (
+                snapshot?.rankings.unscored.map((entry) => (
+                  <li
+                    key={entry.participantId}
+                    className="flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-slate-950/40 px-4 py-2 text-sm"
+                  >
+                    <span className="text-slate-200">{entry.name}</span>
+                    <span className="text-xs text-slate-500">
+                      {entry.skipped} saltados · {entry.annulled} anulados
+                    </span>
+                  </li>
+                ))
+              )}
+            </ul>
+          </article>
         </section>
       </div>
     </main>

@@ -38,6 +38,16 @@ export interface ChallengeAssignment {
   participantId: string;
   challengeId: string;
   status: ChallengeAssignmentStatus;
+  score: number | null;
+  votesCount: number | null;
+  voterIds: string[] | null;
+  cancelReason: string | null;
+}
+
+export interface Vote {
+  assignmentId: string;
+  voterParticipantId: string;
+  score: number;
 }
 
 export interface SessionState {
@@ -50,6 +60,7 @@ export interface SessionState {
   version: number;
   totalRounds: number;
   currentRound: number;
+  roundEligibleIds: string[] | null;
 }
 
 export interface GameState {
@@ -59,4 +70,5 @@ export interface GameState {
   activations: TurnActivation[];
   assignments: ChallengeAssignment[];
   challenges: Challenge[];
+  votes: Vote[];
 }

@@ -8,15 +8,21 @@ export type SessionStatus =
 export type SessionPhase =
   | 'SPIN_PARTICIPANTS'
   | 'SPIN_CHALLENGE'
-  | 'CHALLENGE_ACTIVE';
+  | 'CHALLENGE_ACTIVE'
+  | 'VOTING';
 
-export type TurnActivationStatus = 'ACTIVE' | 'COMPLETED' | 'CANCELLED';
+export type TurnActivationStatus =
+  | 'ACTIVE'
+  | 'COMPLETED'
+  | 'CANCELLED'
+  | 'SKIPPED';
 
 export type ChallengeAssignmentStatus =
   | 'ASSIGNED'
   | 'COMPLETED'
   | 'SKIPPED'
-  | 'CANCELLED';
+  | 'CANCELLED'
+  | 'ANNULLED';
 
 export type ConnectionStatus = 'connected' | 'disconnected';
 
@@ -40,6 +46,52 @@ export interface ActiveChallengeView {
   title: string;
 }
 
+export interface RoundView {
+  number: number;
+  total: number;
+  eligibleParticipantIds: string[];
+}
+
+export interface VotingParticipantView {
+  participantId: string;
+  name: string;
+  hasVoted: boolean;
+  isActive: boolean;
+  connectionStatus: ConnectionStatus;
+}
+
+export interface VotingView {
+  assignmentId: string;
+  participantId: string;
+  participantName: string;
+  challengeTitle: string;
+  voters: VotingParticipantView[];
+  votesReceived: number;
+  votesRequired: number;
+}
+
+export interface RankingEntry {
+  participantId: string;
+  name: string;
+  position: number;
+  participations: number;
+  totalPoints: number;
+  average: number;
+}
+
+export interface UnscoredParticipant {
+  participantId: string;
+  name: string;
+  skipped: number;
+  annulled: number;
+}
+
+export interface RankingsView {
+  round: RankingEntry[];
+  overall: RankingEntry[];
+  unscored: UnscoredParticipant[];
+}
+
 export interface SessionSnapshot {
   session: {
     id: string;
@@ -57,6 +109,9 @@ export interface SessionSnapshot {
   selectedParticipantId: string | null;
   activeChallenge: ActiveChallengeView | null;
   challenges: ChallengeView[];
+  round: RoundView;
+  voting: VotingView | null;
+  rankings: RankingsView;
   serverTime: string;
 }
 

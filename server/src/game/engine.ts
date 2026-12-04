@@ -4,11 +4,13 @@ import type { RandomSource } from './rng';
 import {
   activeChallenges,
   eligibleParticipants,
+  eligibleRosterForNewRound,
   getCurrentActivation,
   getTurn,
   getTurnHolder,
+  isRoundComplete,
   nextActivationNumber,
-  nextActiveTurn,
+  nextTurnInCycle,
   selectableChallenges,
   selectableParticipants,
   validateStart,
@@ -34,6 +36,9 @@ export type GameAction =
       resolution: 'COMPLETED' | 'SKIPPED' | 'REASSIGN';
       challengeId?: string;
     }
+  | { type: 'VOTE_SUBMIT'; voterId: string; score: number }
+  | { type: 'CLOSE_VOTING' }
+  | { type: 'CANCEL_PARTICIPATION'; reason: string }
   | { type: 'PAUSE' }
   | { type: 'RESUME' }
   | { type: 'FINISH' }
@@ -73,13 +78,16 @@ function assertPhase(state: GameState, phase: SessionPhase): void {
   }
 }
 
-function cancelActiveAssignment(state: GameState, events: EngineEvent[]): void {
+function findActiveAssignment(state: GameState): ChallengeAssignment | undefined {
   const assignmentId = state.session.activeChallengeAssignmentId;
   if (!assignmentId) {
-    return;
+    return undefined;
   }
+  return state.assignments.find((item) => item.id === assignmentId);
+}
 
-  const assignment = state.assignments.find((item) => item.id === assignmentId);
+function cancelActiveAssignment(state: GameState, events: EngineEvent[]): void {
+  const assignment = findActiveAssignment(state);
   if (assignment?.status === 'ASSIGNED') {
     assignment.status = 'CANCELLED';
     events.push({
@@ -111,23 +119,64 @@ function finishGame(state: GameState, events: EngineEvent[]): void {
   events.push({ type: 'game:finished', payload: {} });
 }
 
-function enterRound(state: GameState, events: EngineEvent[]): void {
-  const eligible = eligibleParticipants(state);
-
-  if (eligible.length === 0) {
-    finishGame(state, events);
-    return;
+/**
+ * Único punto que decide el cierre de ronda. Devuelve true si la ronda avanzó o
+ * la sesión terminó, false si la ronda sigue abierta.
+ */
+function evaluateRoundCompletion(
+  state: GameState,
+  events: EngineEvent[],
+): boolean {
+  if (!isRoundComplete(state)) {
+    return false;
   }
 
-  if (eligible.length === 1) {
-    const lastParticipant = eligible[0];
+  if (state.session.currentRound >= state.session.totalRounds) {
+    finishGame(state, events);
+    return true;
+  }
+
+  state.session.currentRound += 1;
+  state.session.roundEligibleIds = eligibleRosterForNewRound(state);
+
+  if (state.session.roundEligibleIds.length === 0) {
+    finishGame(state, events);
+    return true;
+  }
+
+  events.push({
+    type: 'round:started',
+    payload: {
+      roundNumber: state.session.currentRound,
+      totalRounds: state.session.totalRounds,
+    },
+  });
+
+  return true;
+}
+
+function enterRound(state: GameState, events: EngineEvent[]): boolean {
+  const pending = eligibleParticipants(state);
+
+  if (pending.length === 0) {
+    const activation = getCurrentActivation(state);
+    if (activation?.status === 'ACTIVE') {
+      activation.status = 'COMPLETED';
+    }
+    state.session.currentTurnActivationId = null;
+    state.session.selectedParticipantId = null;
+    return false;
+  }
+
+  if (pending.length === 1) {
+    const lastParticipant = pending[0];
     state.session.selectedParticipantId = lastParticipant.id;
     state.session.phase = 'SPIN_CHALLENGE';
     events.push({
       type: 'challenge:activated',
       payload: { participantId: lastParticipant.id, direct: true },
     });
-    return;
+    return true;
   }
 
   state.session.selectedParticipantId = null;
@@ -136,6 +185,7 @@ function enterRound(state: GameState, events: EngineEvent[]): void {
     type: 'turn:activated',
     payload: { turnHolderId: getTurnHolder(state)?.id ?? null },
   });
+  return true;
 }
 
 function advanceTurn(
@@ -144,46 +194,82 @@ function advanceTurn(
   context: EngineContext,
   events: EngineEvent[],
 ): void {
-  const nextTurn = nextActiveTurn(state, completedTurnId);
-  if (!nextTurn) {
-    finishGame(state, events);
-    return;
-  }
+  let fromTurnId = completedTurnId;
+  const maxIterations =
+    state.turns.length * (state.session.totalRounds + 2) + 20;
 
-  const completedTurn = getTurn(state, completedTurnId);
-  const startsNewRound =
-    !completedTurn || nextTurn.turnNumber <= completedTurn.turnNumber;
+  for (let iteration = 0; iteration < maxIterations; iteration += 1) {
+    evaluateRoundCompletion(state, events);
+    if (state.session.status === 'FINISHED') {
+      return;
+    }
 
-  if (
-    startsNewRound &&
-    state.session.currentRound >= state.session.totalRounds
-  ) {
-    finishGame(state, events);
-    return;
-  }
+    const turn = nextTurnInCycle(state, fromTurnId);
+    if (!turn) {
+      finishGame(state, events);
+      return;
+    }
+    fromTurnId = turn.id;
 
-  if (startsNewRound) {
-    state.session.currentRound += 1;
-    events.push({
-      type: 'round:started',
-      payload: {
+    const alreadyActivated = state.activations.some(
+      (activation) =>
+        activation.turnId === turn.id &&
+        activation.roundNumber === state.session.currentRound,
+    );
+    if (alreadyActivated) {
+      continue;
+    }
+
+    if (
+      state.session.roundEligibleIds !== null &&
+      !state.session.roundEligibleIds.includes(turn.participantId)
+    ) {
+      continue;
+    }
+
+    const holder = state.participants.find(
+      (participant) => participant.id === turn.participantId,
+    );
+    if (!holder) {
+      continue;
+    }
+
+    if (!holder.isActive) {
+      const skipped: TurnActivation = {
+        id: context.newId(),
+        turnId: turn.id,
+        activationNumber: nextActivationNumber(state, turn.id),
         roundNumber: state.session.currentRound,
-        totalRounds: state.session.totalRounds,
-      },
-    });
+        status: 'SKIPPED',
+      };
+      state.activations.push(skipped);
+      events.push({
+        type: 'turn:skipped',
+        payload: {
+          participantId: holder.id,
+          roundNumber: state.session.currentRound,
+        },
+      });
+      continue;
+    }
+
+    const activation: TurnActivation = {
+      id: context.newId(),
+      turnId: turn.id,
+      activationNumber: nextActivationNumber(state, turn.id),
+      roundNumber: state.session.currentRound,
+      status: 'ACTIVE',
+    };
+
+    state.activations.push(activation);
+    state.session.currentTurnActivationId = activation.id;
+    bumpVersion(state);
+    if (enterRound(state, events)) {
+      return;
+    }
   }
 
-  const activation: TurnActivation = {
-    id: context.newId(),
-    turnId: nextTurn.id,
-    activationNumber: nextActivationNumber(state, nextTurn.id),
-    roundNumber: state.session.currentRound,
-    status: 'ACTIVE',
-  };
-
-  state.activations.push(activation);
-  state.session.currentTurnActivationId = activation.id;
-  enterRound(state, events);
+  finishGame(state, events);
 }
 
 function startGame(
@@ -221,6 +307,7 @@ function startGame(
   state.session.activeChallengeAssignmentId = null;
   state.session.status = 'PLAYING';
   state.session.currentRound = 1;
+  state.session.roundEligibleIds = eligibleRosterForNewRound(state);
 
   bumpVersion(state);
   events.push({ type: 'game:started', payload: { sessionId: state.session.id } });
@@ -304,6 +391,10 @@ function spinChallenge(
     participantId: selectedId,
     challengeId: challenge.id,
     status: 'ASSIGNED',
+    score: null,
+    votesCount: null,
+    voterIds: null,
+    cancelReason: null,
   };
 
   state.assignments.push(assignment);
@@ -361,6 +452,10 @@ function reassignChallenge(
     participantId: assignment.participantId,
     challengeId: challenge.id,
     status: 'ASSIGNED',
+    score: null,
+    votesCount: null,
+    voterIds: null,
+    cancelReason: null,
   };
 
   state.assignments.push(newAssignment);
@@ -380,6 +475,30 @@ function reassignChallenge(
   return { state, events };
 }
 
+function closeCurrentTurn(
+  state: GameState,
+  events: EngineEvent[],
+  context: EngineContext,
+): void {
+  const activation = getCurrentActivation(state);
+  const turnId = activation?.turnId;
+
+  state.session.activeChallengeAssignmentId = null;
+  state.session.selectedParticipantId = null;
+  if (activation) {
+    activation.status = 'COMPLETED';
+  }
+  state.session.currentTurnActivationId = null;
+
+  bumpVersion(state);
+
+  if (turnId) {
+    advanceTurn(state, turnId, context, events);
+  } else {
+    finishGame(state, events);
+  }
+}
+
 function resolveChallenge(
   state: GameState,
   action: Extract<GameAction, { type: 'RESOLVE_CHALLENGE' }>,
@@ -389,14 +508,12 @@ function resolveChallenge(
   ensurePlaying(state);
   assertPhase(state, 'CHALLENGE_ACTIVE');
 
-  const assignment = state.assignments.find(
-    (item) => item.id === action.assignmentId,
-  );
+  const assignment = findActiveAssignment(state);
   if (!assignment || assignment.status !== 'ASSIGNED') {
     throw new GameError('INVALID_ASSIGNMENT', 'La asignación no está vigente.');
   }
 
-  if (state.session.activeChallengeAssignmentId !== assignment.id) {
+  if (assignment.id !== action.assignmentId) {
     throw new GameError(
       'INVALID_ASSIGNMENT',
       'La asignación no coincide con el reto vigente de la sesión.',
@@ -413,36 +530,260 @@ function resolveChallenge(
     );
   }
 
-  assignment.status = action.resolution;
-  state.session.activeChallengeAssignmentId = null;
-  state.session.selectedParticipantId = null;
+  if (action.resolution === 'SKIPPED') {
+    assignment.status = 'SKIPPED';
+    assignment.score = null;
+    assignment.votesCount = 0;
 
-  const activation = getCurrentActivation(state);
-  const completedTurnId = activation?.turnId;
-  if (activation) {
-    activation.status = 'COMPLETED';
+    bumpVersion(state);
+    events.push({
+      type: 'challenge:skipped',
+      payload: {
+        assignmentId: assignment.id,
+        participantId: assignment.participantId,
+        challengeId: assignment.challengeId,
+      },
+    });
+
+    closeCurrentTurn(state, events, context);
+    return { state, events };
   }
-  state.session.currentTurnActivationId = null;
+
+  const voterIds = state.participants
+    .filter(
+      (participant) =>
+        participant.isActive && participant.id !== assignment.participantId,
+    )
+    .map((participant) => participant.id);
+
+  assignment.voterIds = voterIds;
+
+  if (voterIds.length === 0) {
+    assignment.status = 'COMPLETED';
+    assignment.score = 0;
+    assignment.votesCount = 0;
+
+    bumpVersion(state);
+    events.push({
+      type: 'challenge:completed',
+      payload: {
+        assignmentId: assignment.id,
+        participantId: assignment.participantId,
+        challengeId: assignment.challengeId,
+        score: 0,
+        votesCount: 0,
+      },
+    });
+    events.push({
+      type: 'voting:closed',
+      payload: {
+        assignmentId: assignment.id,
+        participantId: assignment.participantId,
+        score: 0,
+        votesCount: 0,
+      },
+    });
+
+    closeCurrentTurn(state, events, context);
+    return { state, events };
+  }
+
+  const challenge = state.challenges.find(
+    (item) => item.id === assignment.challengeId,
+  );
+  state.session.phase = 'VOTING';
 
   bumpVersion(state);
   events.push({
-    type:
-      action.resolution === 'COMPLETED'
-        ? 'challenge:completed'
-        : 'challenge:skipped',
+    type: 'voting:started',
+    payload: {
+      assignmentId: assignment.id,
+      participantId: assignment.participantId,
+      challengeTitle: challenge?.title ?? '',
+      votesRequired: voterIds.length,
+      startedAt: new Date().toISOString(),
+    },
+  });
+
+  return { state, events };
+}
+
+function submitVote(
+  state: GameState,
+  action: Extract<GameAction, { type: 'VOTE_SUBMIT' }>,
+  events: EngineEvent[],
+): EngineResult {
+  ensurePlaying(state);
+  assertPhase(state, 'VOTING');
+
+  const assignment = findActiveAssignment(state);
+  if (
+    !assignment ||
+    assignment.status !== 'ASSIGNED' ||
+    assignment.voterIds === null
+  ) {
+    throw new GameError('INVALID_ASSIGNMENT', 'La votación no está vigente.');
+  }
+
+  if (!Number.isInteger(action.score) || action.score < 1 || action.score > 10) {
+    throw new GameError(
+      'INVALID_SCORE',
+      'La calificación debe ser un entero entre 1 y 10.',
+    );
+  }
+
+  if (action.voterId === assignment.participantId) {
+    throw new GameError('SELF_VOTE', 'No puedes calificarte a ti mismo.');
+  }
+
+  if (!assignment.voterIds.includes(action.voterId)) {
+    throw new GameError(
+      'NOT_ELIGIBLE_VOTER',
+      'No estás habilitado para votar en esta participación.',
+    );
+  }
+
+  const alreadyVoted = state.votes.some(
+    (vote) =>
+      vote.assignmentId === assignment.id &&
+      vote.voterParticipantId === action.voterId,
+  );
+  if (alreadyVoted) {
+    return { state, events };
+  }
+
+  state.votes.push({
+    assignmentId: assignment.id,
+    voterParticipantId: action.voterId,
+    score: action.score,
+  });
+
+  const votesReceived = state.votes.filter(
+    (vote) => vote.assignmentId === assignment.id,
+  ).length;
+
+  bumpVersion(state);
+  events.push({
+    type: 'vote:submitted',
+    payload: {
+      assignmentId: assignment.id,
+      voterParticipantId: action.voterId,
+      votesReceived,
+      votesRequired: assignment.voterIds.length,
+    },
+  });
+
+  return { state, events };
+}
+
+function roundToTwoDecimals(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+function closeVoting(
+  state: GameState,
+  context: EngineContext,
+  events: EngineEvent[],
+): EngineResult {
+  ensurePlaying(state);
+  assertPhase(state, 'VOTING');
+
+  const assignment = findActiveAssignment(state);
+  if (
+    !assignment ||
+    assignment.status !== 'ASSIGNED' ||
+    assignment.voterIds === null
+  ) {
+    throw new GameError('INVALID_ASSIGNMENT', 'La votación no está vigente.');
+  }
+
+  const votes = state.votes.filter((vote) => vote.assignmentId === assignment.id);
+  const pending = assignment.voterIds.some(
+    (voterId) =>
+      !votes.some((vote) => vote.voterParticipantId === voterId),
+  );
+  if (pending) {
+    throw new GameError(
+      'PENDING_VOTES',
+      'Aún hay votos pendientes para cerrar la votación.',
+    );
+  }
+
+  const votesCount = votes.length;
+  const score =
+    votesCount === 0
+      ? 0
+      : roundToTwoDecimals(
+          votes.reduce((total, vote) => total + vote.score, 0) / votesCount,
+        );
+
+  assignment.status = 'COMPLETED';
+  assignment.score = score;
+  assignment.votesCount = votesCount;
+
+  bumpVersion(state);
+  events.push({
+    type: 'challenge:completed',
     payload: {
       assignmentId: assignment.id,
       participantId: assignment.participantId,
       challengeId: assignment.challengeId,
+      score,
+      votesCount,
+    },
+  });
+  events.push({
+    type: 'voting:closed',
+    payload: {
+      assignmentId: assignment.id,
+      participantId: assignment.participantId,
+      score,
+      votesCount,
     },
   });
 
-  if (completedTurnId) {
-    advanceTurn(state, completedTurnId, context, events);
-  } else {
-    finishGame(state, events);
+  closeCurrentTurn(state, events, context);
+  return { state, events };
+}
+
+function cancelParticipation(
+  state: GameState,
+  reason: string,
+  context: EngineContext,
+  events: EngineEvent[],
+): EngineResult {
+  ensurePlaying(state);
+  assertPhase(state, 'VOTING');
+
+  const normalizedReason = reason.trim();
+  if (!normalizedReason) {
+    throw new GameError(
+      'INVALID_REASON',
+      'La anulación requiere un motivo.',
+    );
   }
 
+  const assignment = findActiveAssignment(state);
+  if (!assignment || assignment.status !== 'ASSIGNED') {
+    throw new GameError('INVALID_ASSIGNMENT', 'La participación no está vigente.');
+  }
+
+  assignment.status = 'ANNULLED';
+  assignment.cancelReason = normalizedReason;
+  assignment.score = null;
+  assignment.votesCount = null;
+
+  bumpVersion(state);
+  events.push({
+    type: 'participation:annulled',
+    payload: {
+      assignmentId: assignment.id,
+      participantId: assignment.participantId,
+      reason: normalizedReason,
+    },
+  });
+
+  closeCurrentTurn(state, events, context);
   return { state, events };
 }
 
@@ -481,6 +822,34 @@ function finishByOrganizer(state: GameState, events: EngineEvent[]): EngineResul
   return { state, events };
 }
 
+function annulActiveParticipation(
+  state: GameState,
+  reason: string,
+  context: EngineContext,
+  events: EngineEvent[],
+): void {
+  const assignment = findActiveAssignment(state);
+  if (!assignment || assignment.status !== 'ASSIGNED') {
+    return;
+  }
+
+  assignment.status = 'ANNULLED';
+  assignment.cancelReason = reason;
+  assignment.score = null;
+  assignment.votesCount = null;
+
+  events.push({
+    type: 'participation:annulled',
+    payload: {
+      assignmentId: assignment.id,
+      participantId: assignment.participantId,
+      reason,
+    },
+  });
+
+  closeCurrentTurn(state, events, context);
+}
+
 function deactivateParticipant(
   state: GameState,
   participantId: string,
@@ -508,11 +877,33 @@ function deactivateParticipant(
   if (state.session.status === 'PLAYING') {
     const activation = getCurrentActivation(state);
     const holder = getTurnHolder(state);
-    const hasActiveChallenge =
-      state.session.phase === 'CHALLENGE_ACTIVE' &&
-      Boolean(state.session.activeChallengeAssignmentId);
+    const activeAssignment = findActiveAssignment(state);
 
-    if (holder?.id === participant.id && !hasActiveChallenge) {
+    if (state.session.phase === 'VOTING') {
+      // La lista de votantes queda fija: solo se anula si el evaluado se desactiva.
+      if (
+        activeAssignment?.status === 'ASSIGNED' &&
+        activeAssignment.participantId === participant.id
+      ) {
+        annulActiveParticipation(
+          state,
+          'Participante desactivado',
+          context,
+          events,
+        );
+      }
+    } else if (
+      activeAssignment?.status === 'ASSIGNED' &&
+      activeAssignment.participantId === participant.id
+    ) {
+      // La participación en curso se anula y el turno avanza.
+      annulActiveParticipation(
+        state,
+        'Participante desactivado',
+        context,
+        events,
+      );
+    } else if (holder?.id === participant.id) {
       const turnId = activation?.turnId;
       if (activation?.status === 'ACTIVE') {
         activation.status = 'CANCELLED';
@@ -527,10 +918,19 @@ function deactivateParticipant(
         finishGame(state, events);
       }
     } else if (state.session.selectedParticipantId === participant.id) {
+      const turnId = activation?.turnId;
+      if (activation?.status === 'ACTIVE') {
+        activation.status = 'COMPLETED';
+      }
       cancelActiveAssignment(state, events);
+      state.session.currentTurnActivationId = null;
       state.session.selectedParticipantId = null;
-      state.session.phase = 'SPIN_PARTICIPANTS';
-      enterRound(state, events);
+
+      if (turnId) {
+        advanceTurn(state, turnId, context, events);
+      } else {
+        finishGame(state, events);
+      }
     }
   }
 
@@ -591,6 +991,12 @@ export function reduce(
       return spinChallenge(state, action.actorId, context, events);
     case 'RESOLVE_CHALLENGE':
       return resolveChallenge(state, action, context, events);
+    case 'VOTE_SUBMIT':
+      return submitVote(state, action, events);
+    case 'CLOSE_VOTING':
+      return closeVoting(state, context, events);
+    case 'CANCEL_PARTICIPATION':
+      return cancelParticipation(state, action.reason, context, events);
     case 'PAUSE':
       return pauseGame(state, events);
     case 'RESUME':

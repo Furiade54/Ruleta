@@ -1,41 +1,121 @@
 import type { Challenge, GameState, Participant, Turn } from './types';
 
-const RESOLVED_STATUSES = new Set(['COMPLETED', 'SKIPPED']);
+const TERMINAL_ASSIGNMENT_STATUSES = new Set(['COMPLETED', 'SKIPPED', 'ANNULLED']);
+const TERMINAL_ACTIVATION_STATUSES = new Set(['COMPLETED', 'SKIPPED', 'CANCELLED']);
+
+function activationRound(state: GameState, activationId: string): number | undefined {
+  return state.activations.find((activation) => activation.id === activationId)
+    ?.roundNumber;
+}
 
 export function hasResolvedAssignmentInCurrentRound(
   state: GameState,
   participantId: string,
 ): boolean {
-  const resolvedActivationIds = new Set(
-    state.assignments
-      .filter(
-        (assignment) =>
-          assignment.participantId === participantId &&
-          RESOLVED_STATUSES.has(assignment.status),
-      )
-      .map((assignment) => assignment.turnActivationId),
-  );
+  const round = state.session.currentRound;
 
-  if (resolvedActivationIds.size === 0) {
-    return false;
+  return state.assignments.some(
+    (assignment) =>
+      assignment.participantId === participantId &&
+      TERMINAL_ASSIGNMENT_STATUSES.has(assignment.status) &&
+      activationRound(state, assignment.turnActivationId) === round,
+  );
+}
+
+/**
+ * Una participación queda consumida cuando el participante realizó un reto
+ * terminal (COMPLETED, SKIPPED o ANNULLED) en la ronda o cuando su propio turno
+ * fue omitido por inactividad (SKIPPED) o cancelado (CANCELLED).
+ */
+export function hasConsumedParticipation(
+  state: GameState,
+  participantId: string,
+): boolean {
+  if (hasResolvedAssignmentInCurrentRound(state, participantId)) {
+    return true;
   }
+
+  const round = state.session.currentRound;
+  const turnIds = state.turns
+    .filter((turn) => turn.participantId === participantId)
+    .map((turn) => turn.id);
 
   return state.activations.some(
     (activation) =>
-      activation.roundNumber === state.session.currentRound &&
-      resolvedActivationIds.has(activation.id),
+      turnIds.includes(activation.turnId) &&
+      activation.roundNumber === round &&
+      (activation.status === 'SKIPPED' || activation.status === 'CANCELLED'),
   );
+}
+
+function isInRoundRoster(state: GameState, participantId: string): boolean {
+  if (state.session.roundEligibleIds === null) {
+    return true;
+  }
+  return state.session.roundEligibleIds.includes(participantId);
 }
 
 export function isEligible(state: GameState, participant: Participant): boolean {
   return (
     participant.isActive &&
-    !hasResolvedAssignmentInCurrentRound(state, participant.id)
+    isInRoundRoster(state, participant.id) &&
+    !hasConsumedParticipation(state, participant.id)
   );
 }
 
 export function eligibleParticipants(state: GameState): Participant[] {
   return state.participants.filter((participant) => isEligible(state, participant));
+}
+
+/** Roster congelado de la ronda actual (o todos los turnos si no está congelado). */
+export function currentRoundRosterIds(state: GameState): string[] {
+  if (state.session.roundEligibleIds !== null) {
+    return state.session.roundEligibleIds;
+  }
+  return state.turns.map((turn) => turn.participantId);
+}
+
+/** Elegibles al iniciar una ronda: activos que además tienen un turno fijado. */
+export function eligibleRosterForNewRound(state: GameState): string[] {
+  const turnParticipantIds = new Set(
+    state.turns.map((turn) => turn.participantId),
+  );
+
+  return state.participants
+    .filter(
+      (participant) =>
+        participant.isActive && turnParticipantIds.has(participant.id),
+    )
+    .map((participant) => participant.id);
+}
+
+/**
+ * Única condición de cierre de ronda: todos los elegibles del roster ya
+ * consumieron su turno (COMPLETED, SKIPPED o CANCELLED) en la ronda actual.
+ */
+export function isRoundComplete(state: GameState): boolean {
+  const roster = currentRoundRosterIds(state);
+  if (roster.length === 0) {
+    return true;
+  }
+
+  const round = state.session.currentRound;
+
+  return roster.every((participantId) => {
+    const turn = state.turns.find(
+      (candidate) => candidate.participantId === participantId,
+    );
+    if (!turn) {
+      return true;
+    }
+
+    return state.activations.some(
+      (activation) =>
+        activation.turnId === turn.id &&
+        activation.roundNumber === round &&
+        TERMINAL_ACTIVATION_STATUSES.has(activation.status),
+    );
+  });
 }
 
 export function getCurrentActivation(state: GameState) {
@@ -111,7 +191,11 @@ export function validateStart(state: GameState): string[] {
   return reasons;
 }
 
-export function nextActiveTurn(
+/**
+ * Siguiente turno del ciclo, sin importar si su titular sigue activo. El motor
+ * decide después si se activa o si el turno se registra como SKIPPED.
+ */
+export function nextTurnInCycle(
   state: GameState,
   currentTurnId: string,
 ): Turn | undefined {
@@ -121,19 +205,9 @@ export function nextActiveTurn(
   }
 
   const currentIndex = turns.findIndex((turn) => turn.id === currentTurnId);
-  const start = currentIndex >= 0 ? currentIndex : -1;
+  const nextIndex = currentIndex >= 0 ? (currentIndex + 1) % turns.length : 0;
 
-  for (let offset = 1; offset <= turns.length; offset += 1) {
-    const candidate = turns[(start + offset + turns.length) % turns.length];
-    const participant = state.participants.find(
-      (item) => item.id === candidate.participantId,
-    );
-    if (participant?.isActive) {
-      return candidate;
-    }
-  }
-
-  return undefined;
+  return turns[nextIndex];
 }
 
 export function nextActivationNumber(state: GameState, turnId: string): number {
