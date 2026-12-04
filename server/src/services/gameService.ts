@@ -438,3 +438,96 @@ export async function annulParticipation(
     { type: 'CANCEL_PARTICIPATION', reason },
   );
 }
+
+/**
+ * Prepara un nuevo juego en la misma sesión: conserva participantes, retos y
+ * código, y borra el historial de turnos, asignaciones y votos del juego actual.
+ */
+export async function rematchGame(
+  sessionId: string,
+  operationId: string,
+): Promise<{ snapshot: SessionSnapshot }> {
+  const normalizedOperationId = requireOperationId(operationId);
+
+  await prisma.$transaction(async (tx) => {
+    try {
+      await tx.gameOperation.create({
+        data: {
+          sessionId,
+          operationId: normalizedOperationId,
+          type: 'REMATCH_GAME',
+          status: 'PROCESSING',
+        },
+      });
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new HttpError(
+          409,
+          'DUPLICATE_OPERATION',
+          'La acción ya fue procesada.',
+        );
+      }
+      throw error;
+    }
+
+    const session = await tx.session.findUnique({
+      where: { id: sessionId },
+      include: { participants: true, challenges: true },
+    });
+
+    if (!session) {
+      throw new HttpError(404, 'SESSION_NOT_FOUND', 'La sesión no existe.');
+    }
+
+    if (session.status !== 'FINISHED') {
+      throw new HttpError(
+        409,
+        'INVALID_STATUS',
+        'Solo puedes preparar un nuevo juego cuando el actual haya finalizado.',
+      );
+    }
+
+    await tx.turn.deleteMany({ where: { sessionId } });
+    await tx.gameEvent.deleteMany({ where: { sessionId } });
+
+    const activeParticipants = session.participants.filter(
+      (participant) => participant.isActive,
+    ).length;
+    const activeChallenges = session.challenges.filter(
+      (challenge) => challenge.isActive,
+    ).length;
+    const nextStatus =
+      activeParticipants >= 2 && activeChallenges >= 1 ? 'READY' : 'WAITING';
+
+    await tx.session.update({
+      where: { id: sessionId },
+      data: {
+        status: nextStatus,
+        phase: null,
+        version: { increment: 1 },
+        currentRound: 1,
+        currentTurnActivationId: null,
+        selectedParticipantId: null,
+        activeChallengeAssignmentId: null,
+        roundEligibleIdsJson: null,
+        startedAt: null,
+        finishedAt: null,
+      },
+    });
+
+    await tx.gameOperation.update({
+      where: {
+        sessionId_operationId: { sessionId, operationId: normalizedOperationId },
+      },
+      data: { status: 'COMPLETED' },
+    });
+  });
+
+  const snapshot = await buildSnapshotById(sessionId);
+  emitSnapshot(sessionId, snapshot);
+
+  return { snapshot };
+}

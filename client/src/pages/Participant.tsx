@@ -201,6 +201,45 @@ export default function Participant() {
     });
   }
 
+  async function handleToggleParticipation() {
+    const socket = socketRef.current;
+    const me = snapshot?.participants.find(
+      (participant) => participant.id === participantId,
+    );
+    if (!socket || !me) {
+      return;
+    }
+
+    setActionBusy(true);
+    setActionError(null);
+
+    await new Promise<void>((resolve) => {
+      socket.emit(
+        SOCKET_EVENTS.participantSetActive,
+        { isActive: !me.isActive },
+        (response: {
+          ok: boolean;
+          data?: { snapshot: SessionSnapshot };
+          error?: { code: string; message: string };
+        }) => {
+          setActionBusy(false);
+          if (!response.ok) {
+            setActionError(
+              response.error?.message ??
+                'No se pudo cambiar tu participación.',
+            );
+            resolve();
+            return;
+          }
+          if (response.data?.snapshot) {
+            setSnapshot(response.data.snapshot);
+          }
+          resolve();
+        },
+      );
+    });
+  }
+
   if (!stored) {
     return (
       <main className="flex min-h-screen flex-col items-center justify-center gap-6 bg-slate-950 px-6 text-center">
@@ -251,6 +290,9 @@ export default function Participant() {
   const myRanking = snapshot?.rankings.overall.find(
     (entry) => entry.participantId === participantId,
   );
+  const canChooseParticipation =
+    snapshot?.session.status === 'FINISHED' ||
+    snapshot?.session.status === 'READY';
 
   return (
     <main className="flex min-h-screen flex-col items-center justify-center gap-8 bg-slate-950 px-6 py-12 text-center">
@@ -263,6 +305,36 @@ export default function Participant() {
         </h1>
         <p className="mt-3 max-w-sm text-slate-400">{message}</p>
       </div>
+
+      {canChooseParticipation ? (
+        <section className="w-full max-w-sm rounded-3xl border border-emerald-300/20 bg-emerald-400/5 p-5">
+          <p className="text-xs font-semibold uppercase tracking-[0.3em] text-emerald-200">
+            Próximo juego
+          </p>
+          <p className="mt-2 text-sm text-slate-300">
+            {snapshot?.session.status === 'FINISHED'
+              ? 'El juego terminó. Puedes quedarte para una nueva partida o retirarte.'
+              : 'El organizador está preparando el próximo juego.'}
+          </p>
+          <p className="mt-3 text-lg font-bold text-white">
+            {self?.isActive
+              ? 'Participarás en el próximo juego.'
+              : 'No participarás en el próximo juego.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => void handleToggleParticipation()}
+            disabled={actionBusy}
+            className={`mt-3 w-full rounded-2xl px-5 py-3 text-sm font-black transition disabled:cursor-not-allowed disabled:opacity-40 ${
+              self?.isActive
+                ? 'border border-rose-300/30 text-rose-200 hover:bg-rose-400/10'
+                : 'bg-emerald-400 text-slate-950 hover:bg-emerald-300'
+            }`}
+          >
+            {self?.isActive ? 'No participaré' : 'Sí, participaré'}
+          </button>
+        </section>
+      ) : null}
 
       {voting ? (
         <section className="w-full max-w-sm rounded-3xl border border-white/10 bg-white/5 p-6">

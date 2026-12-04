@@ -316,6 +316,23 @@ export default function Admin() {
     await sendAction(SOCKET_EVENTS.participationAnnul, { reason: reason.trim() });
   }
 
+  async function handleRematch() {
+    const confirmed = window.confirm(
+      '¿Comenzar un nuevo juego con los mismos participantes y retos?\n\nSe borrarán los puntajes y el historial del juego actual. Antes de iniciarlo puedes agregar retos nuevos y quitar o reactivar participantes.',
+    );
+    if (!confirmed) {
+      return;
+    }
+    await sendAction(SOCKET_EVENTS.gameRematch);
+  }
+
+  async function handleToggleParticipant(participant: ParticipantView) {
+    await sendAction(SOCKET_EVENTS.participantSetActiveAdmin, {
+      participantId: participant.id,
+      isActive: !participant.isActive,
+    });
+  }
+
   function participantBadge(participant: ParticipantView): {
     label: string;
     className: string;
@@ -529,6 +546,14 @@ export default function Admin() {
               </span>
             </div>
 
+            {status === 'FINISHED' ? (
+              <p className="mt-3 rounded-2xl border border-emerald-300/20 bg-emerald-400/5 p-3 text-xs text-emerald-100">
+                El juego terminó. Quita o incluye participantes con los botones
+                de cada fila, agrega retos nuevos y pulsa "Comenzar nuevo juego"
+                para preparar la revancha con el mismo código.
+              </p>
+            ) : null}
+
             <ul className="mt-4 space-y-3">
               {participants.length === 0 ? (
                 <li className="rounded-2xl border border-dashed border-white/10 p-6 text-sm text-slate-500">
@@ -558,11 +583,34 @@ export default function Admin() {
                           {participant.name}
                         </span>
                       </div>
-                      <span
-                        className={`rounded-full border px-3 py-1 text-xs font-semibold ${badge.className}`}
-                      >
-                        {badge.label}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`rounded-full border px-3 py-1 text-xs font-semibold ${badge.className}`}
+                        >
+                          {badge.label}
+                        </span>
+                        {status === 'WAITING' ||
+                        status === 'READY' ||
+                        status === 'FINISHED' ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleToggleParticipant(participant)}
+                            title={
+                              participant.isActive
+                                ? 'Quitar del próximo juego'
+                                : 'Incluir en el próximo juego'
+                            }
+                            className={`rounded-full border px-3 py-1 text-xs font-semibold transition disabled:opacity-40 ${
+                              participant.isActive
+                                ? 'border-rose-300/30 text-rose-200 hover:bg-rose-400/10'
+                                : 'border-emerald-300/30 text-emerald-200 hover:bg-emerald-400/10'
+                            }`}
+                          >
+                            {participant.isActive ? 'Quitar' : 'Incluir'}
+                          </button>
+                        ) : null}
+                      </div>
                     </li>
                   );
                 })
@@ -678,6 +726,16 @@ export default function Admin() {
             >
               Finalizar
             </button>
+            {status === 'FINISHED' ? (
+              <button
+                type="button"
+                onClick={() => void handleRematch()}
+                disabled={actionBusy}
+                className="rounded-xl bg-emerald-400 px-5 py-3 text-sm font-black text-slate-950 transition hover:bg-emerald-300 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Comenzar nuevo juego
+              </button>
+            ) : null}
           </div>
 
           {snapshot ? (

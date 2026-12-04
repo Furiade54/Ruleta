@@ -1,14 +1,17 @@
+import type { SessionSnapshot } from '@ruleta/shared';
 import { prisma } from '../lib/prisma';
 import { generateSecret, generateSessionCode, hashToken } from '../lib/tokens';
 import { HttpError } from '../http/errors';
-import { buildSnapshotByCode } from './gameSnapshot';
+import { buildSnapshotByCode, buildSnapshotById } from './gameSnapshot';
 import {
   emitGameUpdated,
   emitParticipantRegistered,
+  emitParticipantUpdated,
   emitSnapshot,
 } from '../realtime/hub';
 
 const REGISTRATION_OPEN_STATUSES = new Set(['WAITING', 'READY']);
+const PARTICIPATION_EDITABLE_STATUSES = new Set(['WAITING', 'READY', 'FINISHED']);
 
 function normalizeName(value: string, maxLength: number, label: string): string {
   const normalized = value.trim().replace(/\s+/g, ' ');
@@ -213,6 +216,56 @@ export async function setChallengeActive(
   await refreshReadiness(session.id);
 
   return updated;
+}
+
+export async function setParticipantActive(
+  sessionId: string,
+  participantId: string,
+  isActive: boolean,
+): Promise<{ snapshot: SessionSnapshot }> {
+  const session = await prisma.session.findUnique({ where: { id: sessionId } });
+
+  if (!session) {
+    throw new HttpError(404, 'SESSION_NOT_FOUND', 'La sesión no existe.');
+  }
+
+  if (!PARTICIPATION_EDITABLE_STATUSES.has(session.status)) {
+    throw new HttpError(
+      409,
+      'INVALID_STATUS',
+      'Solo puedes cambiar la participación antes de iniciar o al finalizar el juego.',
+    );
+  }
+
+  const participant = await prisma.participant.findFirst({
+    where: { id: participantId, sessionId },
+  });
+
+  if (!participant) {
+    throw new HttpError(404, 'PARTICIPANT_NOT_FOUND', 'El participante no existe.');
+  }
+
+  const updated =
+    participant.isActive === isActive
+      ? participant
+      : await prisma.participant.update({
+          where: { id: participant.id },
+          data: { isActive },
+        });
+
+  await refreshReadiness(sessionId);
+
+  const snapshot = await buildSnapshotById(sessionId);
+
+  emitParticipantUpdated(sessionId, {
+    id: updated.id,
+    name: updated.name,
+    isActive: updated.isActive,
+    connectionStatus: updated.connectionStatus as 'connected' | 'disconnected',
+  });
+  emitSnapshot(sessionId, snapshot);
+
+  return { snapshot };
 }
 
 export async function refreshReadiness(sessionId: string) {

@@ -11,6 +11,7 @@ import {
   closeVoting,
   finishGame,
   pauseGame,
+  rematchGame,
   resolveChallenge,
   resumeGame,
   spinChallenge,
@@ -18,6 +19,7 @@ import {
   startGame,
   submitVote,
 } from '../services/gameService';
+import { setParticipantActive } from '../services/sessionService';
 import { buildSnapshotByCode } from '../services/gameSnapshot';
 
 const joinSchema = z.object({
@@ -43,6 +45,14 @@ const voteSchema = operationSchema.extend({
 
 const annulSchema = operationSchema.extend({
   reason: z.string().trim().min(1).max(200),
+});
+
+const participantActiveSchema = z.object({
+  isActive: z.boolean(),
+});
+
+const adminParticipantActiveSchema = participantActiveSchema.extend({
+  participantId: z.string().trim().min(1),
 });
 
 interface AckResponse {
@@ -262,6 +272,37 @@ export function registerSessionSocket(io: Server): void {
         return annulParticipation(sessionId, input.reason, input.operationId);
       });
     });
+
+    socket.on(SOCKET_EVENTS.gameRematch, (payload: unknown, ack?: Ack) => {
+      void runSocketAction(ack, () => {
+        const sessionId = requireAdminSession(socket);
+        const input = operationSchema.parse(payload);
+        return rematchGame(sessionId, input.operationId);
+      });
+    });
+
+    socket.on(SOCKET_EVENTS.participantSetActive, (payload: unknown, ack?: Ack) => {
+      void runSocketAction(ack, () => {
+        const { sessionId, participantId } = requireParticipantSession(socket);
+        const input = participantActiveSchema.parse(payload);
+        return setParticipantActive(sessionId, participantId, input.isActive);
+      });
+    });
+
+    socket.on(
+      SOCKET_EVENTS.participantSetActiveAdmin,
+      (payload: unknown, ack?: Ack) => {
+        void runSocketAction(ack, () => {
+          const sessionId = requireAdminSession(socket);
+          const input = adminParticipantActiveSchema.parse(payload);
+          return setParticipantActive(
+            sessionId,
+            input.participantId,
+            input.isActive,
+          );
+        });
+      },
+    );
 
     socket.on('disconnect', async () => {
       const participantId = socket.data.participantId as string | undefined;
