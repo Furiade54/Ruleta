@@ -38,6 +38,147 @@ function statusMessage(snapshot: SessionSnapshot | null): string {
   }
 }
 
+function FinalResults({ snapshot }: { snapshot: SessionSnapshot }) {
+  const ranking = snapshot.rankings.overall;
+  const unscored = snapshot.rankings.unscored;
+  const winner = ranking[0];
+  const rest = ranking.slice(3);
+  const podium = [
+    {
+      entry: ranking[1],
+      height: 'h-44',
+      tone: 'border-slate-200/40 bg-slate-200/10 text-slate-100',
+    },
+    {
+      entry: ranking[0],
+      height: 'h-60',
+      tone: 'border-amber-300/60 bg-amber-400/15 text-amber-100',
+    },
+    {
+      entry: ranking[2],
+      height: 'h-36',
+      tone: 'border-orange-400/40 bg-orange-400/10 text-orange-100',
+    },
+  ];
+
+  return (
+    <main
+      className="relative flex min-h-screen flex-col justify-between overflow-hidden bg-slate-950 bg-cover bg-center px-10 py-8"
+      style={{
+        backgroundImage: `linear-gradient(rgba(2, 6, 23, 0.45), rgba(2, 6, 23, 0.82)), url(${wallpaper})`,
+      }}
+    >
+      <header className="text-center text-white">
+        <p className="text-xs font-semibold uppercase tracking-[0.4em] text-amber-300">
+          Ruleta Familiar · {snapshot.session.code}
+        </p>
+        <h1 className="mt-2 text-[clamp(2.5rem,5vw,4.5rem)] font-black leading-none drop-shadow-lg">
+          Juego finalizado
+        </h1>
+        {winner ? (
+          <p className="mt-4 text-[clamp(1.25rem,2.4vw,2.25rem)] font-bold text-white/90">
+            Ganador:{' '}
+            <span className="text-amber-300">{winner.name}</span> con{' '}
+            {winner.totalPoints} puntos
+          </p>
+        ) : (
+          <p className="mt-4 text-xl font-semibold text-white/70">
+            No hubo participaciones puntuables.
+          </p>
+        )}
+      </header>
+
+      <section className="flex flex-1 flex-col items-center justify-center py-6">
+        {ranking.length > 0 ? (
+          <>
+            <div className="flex items-end justify-center gap-5">
+              {podium.map(({ entry, height, tone }) =>
+                entry ? (
+                  <motion.div
+                    key={entry.participantId}
+                    initial={{ opacity: 0, y: 40 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ type: 'spring', stiffness: 140, damping: 18 }}
+                    className="flex w-[clamp(9rem,16vw,15rem)] flex-col items-center"
+                  >
+                    <p className="text-[clamp(1.25rem,2.4vw,2.25rem)] font-black text-white drop-shadow">
+                      {entry.name}
+                    </p>
+                    <p className="text-lg font-bold text-amber-200">
+                      {entry.totalPoints} pts
+                    </p>
+                    <p className="text-xs uppercase tracking-[0.2em] text-white/60">
+                      prom. {entry.average}
+                    </p>
+                    <div
+                      className={`mt-3 flex w-full ${height} flex-col items-center justify-start rounded-t-2xl border ${tone} backdrop-blur`}
+                    >
+                      <p className="mt-3 text-5xl font-black">
+                        #{entry.position}
+                      </p>
+                      <p className="mt-1 text-xs uppercase tracking-[0.2em] text-white/60">
+                        {entry.participations} participación
+                        {entry.participations === 1 ? '' : 'es'}
+                      </p>
+                    </div>
+                  </motion.div>
+                ) : null,
+              )}
+            </div>
+
+            {rest.length > 0 ? (
+              <div className="mt-8 w-full max-w-4xl">
+                <p className="text-center text-xs font-semibold uppercase tracking-[0.35em] text-white/50">
+                  Clasificación completa
+                </p>
+                <ol className="mt-3 grid gap-2 sm:grid-cols-2">
+                  {rest.map((entry) => (
+                    <li
+                      key={entry.participantId}
+                      className="flex items-center justify-between rounded-2xl border border-white/15 bg-slate-950/60 px-5 py-3 text-white backdrop-blur"
+                    >
+                      <span className="text-lg font-bold">
+                        #{entry.position} {entry.name}
+                      </span>
+                      <span className="text-lg font-black text-amber-200">
+                        {entry.totalPoints} pts
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            ) : null}
+          </>
+        ) : null}
+      </section>
+
+      <footer className="space-y-3">
+        {unscored.length > 0 ? (
+          <div className="rounded-3xl border border-white/10 bg-slate-950/60 p-4 backdrop-blur">
+            <p className="text-xs font-semibold uppercase tracking-[0.3em] text-white/50">
+              Sin puntaje
+            </p>
+            <ul className="mt-2 flex flex-wrap gap-2">
+              {unscored.map((entry) => (
+                <li
+                  key={entry.participantId}
+                  className="rounded-full border border-white/15 px-4 py-1 text-sm text-white/70"
+                >
+                  {entry.name} · {entry.skipped} saltados · {entry.annulled}{' '}
+                  anulados
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        <p className="text-center text-sm uppercase tracking-[0.4em] text-white/40">
+          Gracias por participar
+        </p>
+      </footer>
+    </main>
+  );
+}
+
 export default function Display() {
   const { code } = useParams<{ code?: string }>();
   const sessionCode = code?.toUpperCase();
@@ -209,6 +350,10 @@ export default function Display() {
   );
   const overallTop = snapshot?.rankings.overall.slice(0, 5) ?? [];
   const roundTop = snapshot?.rankings.round[0];
+
+  if (snapshot?.session.status === 'FINISHED') {
+    return <FinalResults snapshot={snapshot} />;
+  }
 
   return (
     <main
