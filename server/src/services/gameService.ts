@@ -57,6 +57,7 @@ async function persistGameState(
     currentTurnActivationId: next.session.currentTurnActivationId,
     selectedParticipantId: next.session.selectedParticipantId,
     activeChallengeAssignmentId: next.session.activeChallengeAssignmentId,
+    currentRound: next.session.currentRound,
   };
 
   if (next.session.status === 'PLAYING' && previous.session.status === 'READY') {
@@ -101,6 +102,7 @@ async function persistGameState(
           id: activation.id,
           turnId: activation.turnId,
           activationNumber: activation.activationNumber,
+          roundNumber: activation.roundNumber,
           status: activation.status,
           startedAt: now,
           completedAt: activation.status === 'ACTIVE' ? null : now,

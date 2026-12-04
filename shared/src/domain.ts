@@ -48,6 +48,8 @@ export interface SessionSnapshot {
     status: SessionStatus;
     phase: SessionPhase | null;
     version: number;
+    totalRounds: number;
+    currentRound: number;
   };
   participants: ParticipantView[];
   eligibleParticipantIds: string[];

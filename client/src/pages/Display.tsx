@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { motion } from 'motion/react';
 import { QRCodeSVG } from 'qrcode.react';
 import type { Socket } from 'socket.io-client';
 import {
@@ -232,6 +233,14 @@ export default function Display() {
             <p className="text-xs text-white/60">
               {participants.length} inscritos · {connected} conectados
             </p>
+            {snapshot &&
+            (snapshot.session.status === 'PLAYING' ||
+              snapshot.session.status === 'PAUSED') ? (
+              <p className="text-xs font-semibold text-amber-200">
+                Ronda {snapshot.session.currentRound} de{' '}
+                {snapshot.session.totalRounds}
+              </p>
+            ) : null}
           </div>
         </div>
       </header>
@@ -326,16 +335,36 @@ export default function Display() {
         </div>
 
         {selectedParticipant ? (
-          <p className="text-2xl font-black text-amber-200 drop-shadow">
-            Seleccionado: {selectedParticipant.name}
-          </p>
+          <motion.div
+            key={selectedParticipant.id}
+            initial={{ opacity: 0, y: 28, scale: 0.94 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ type: 'spring', stiffness: 200, damping: 20 }}
+            className="rounded-3xl border border-amber-300/40 bg-slate-950/80 px-10 py-5 text-center shadow-[0_0_80px_rgba(251,191,36,0.22)] backdrop-blur"
+          >
+            <p className="text-sm font-semibold uppercase tracking-[0.45em] text-amber-300">
+              Le tocó a
+            </p>
+            <p className="mt-1 text-[clamp(2.75rem,6vw,5.5rem)] font-black leading-none text-white drop-shadow-lg">
+              {selectedParticipant.name}
+            </p>
+            {snapshot?.activeChallenge ? (
+              <p className="mt-3 text-[clamp(1.5rem,3vw,3rem)] font-black leading-tight text-amber-200 drop-shadow">
+                {snapshot.activeChallenge.title}
+              </p>
+            ) : (
+              <p className="mt-3 text-xl font-semibold text-white/70">
+                Girando el reto…
+              </p>
+            )}
+          </motion.div>
         ) : turnHolder && snapshot?.session.status === 'PLAYING' ? (
           <p className="text-xl font-bold text-white drop-shadow">
             Turno de: {turnHolder.name}
           </p>
         ) : null}
 
-        {snapshot?.activeChallenge ? (
+        {!selectedParticipant && snapshot?.activeChallenge ? (
           <p className="text-2xl font-black text-white drop-shadow">
             Reto: {snapshot.activeChallenge.title}
           </p>

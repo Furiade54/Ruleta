@@ -144,21 +144,40 @@ function advanceTurn(
   context: EngineContext,
   events: EngineEvent[],
 ): void {
-  if (eligibleParticipants(state).length === 0) {
-    finishGame(state, events);
-    return;
-  }
-
   const nextTurn = nextActiveTurn(state, completedTurnId);
   if (!nextTurn) {
     finishGame(state, events);
     return;
   }
 
+  const completedTurn = getTurn(state, completedTurnId);
+  const startsNewRound =
+    !completedTurn || nextTurn.turnNumber <= completedTurn.turnNumber;
+
+  if (
+    startsNewRound &&
+    state.session.currentRound >= state.session.totalRounds
+  ) {
+    finishGame(state, events);
+    return;
+  }
+
+  if (startsNewRound) {
+    state.session.currentRound += 1;
+    events.push({
+      type: 'round:started',
+      payload: {
+        roundNumber: state.session.currentRound,
+        totalRounds: state.session.totalRounds,
+      },
+    });
+  }
+
   const activation: TurnActivation = {
     id: context.newId(),
     turnId: nextTurn.id,
     activationNumber: nextActivationNumber(state, nextTurn.id),
+    roundNumber: state.session.currentRound,
     status: 'ACTIVE',
   };
 
@@ -192,6 +211,7 @@ function startGame(
     id: context.newId(),
     turnId: firstTurn.id,
     activationNumber: 1,
+    roundNumber: 1,
     status: 'ACTIVE',
   };
 
@@ -200,6 +220,7 @@ function startGame(
   state.session.selectedParticipantId = null;
   state.session.activeChallengeAssignmentId = null;
   state.session.status = 'PLAYING';
+  state.session.currentRound = 1;
 
   bumpVersion(state);
   events.push({ type: 'game:started', payload: { sessionId: state.session.id } });

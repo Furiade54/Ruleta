@@ -21,6 +21,7 @@ export interface TurnActivation {
   id: string;
   turnId: string;
   activationNumber: number;
+  roundNumber: number;
   status: TurnActivationStatus;
 }
 
@@ -47,6 +48,8 @@ export interface SessionState {
   selectedParticipantId: string | null;
   activeChallengeAssignmentId: string | null;
   version: number;
+  totalRounds: number;
+  currentRound: number;
 }
 
 export interface GameState {

@@ -7,12 +7,18 @@ import {
   createSession,
   registerParticipant,
   setChallengeActive,
+  updateSessionRounds,
 } from '../services/sessionService';
 
 const router = Router();
 
 const createSessionSchema = z.object({
   name: z.string().trim().max(80).optional(),
+  totalRounds: z.number().int().min(1).max(20).optional(),
+});
+
+const updateSessionSchema = z.object({
+  totalRounds: z.number().int().min(1).max(20),
 });
 
 const registerParticipantSchema = z.object({
@@ -78,6 +84,21 @@ router.get(
   '/:code',
   asyncRoute(async (request, response) => {
     const snapshot = await buildSnapshotByCode(requireParam(request, 'code'));
+    response.json({ snapshot });
+  }),
+);
+
+router.patch(
+  '/:code',
+  asyncRoute(async (request, response) => {
+    const token = requireBearerToken(request);
+    const input = updateSessionSchema.parse(request.body ?? {});
+    const snapshot = await updateSessionRounds(
+      requireParam(request, 'code'),
+      token,
+      input.totalRounds,
+    );
+
     response.json({ snapshot });
   }),
 );

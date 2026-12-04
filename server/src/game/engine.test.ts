@@ -15,6 +15,7 @@ function createContext(seedId = 0): EngineContext {
 function makeState(options?: {
   participants?: string[];
   challenges?: string[];
+  totalRounds?: number;
 }): GameState {
   const participants = options?.participants ?? ['p1', 'p2', 'p3'];
   const challenges = options?.challenges ?? ['c1', 'c2', 'c3'];
@@ -28,6 +29,8 @@ function makeState(options?: {
       selectedParticipantId: null,
       activeChallengeAssignmentId: null,
       version: 0,
+      totalRounds: options?.totalRounds ?? 1,
+      currentRound: 1,
     },
     participants: participants.map((id) => ({
       id,
@@ -52,6 +55,36 @@ function apply(
   context: EngineContext,
 ): EngineResult {
   return reduce(state, action, context);
+}
+
+function playTurn(state: GameState, context: EngineContext): GameState {
+  let current = state;
+
+  if (current.session.phase === 'SPIN_PARTICIPANTS') {
+    const holder = getTurnHolder(current);
+    current = apply(
+      current,
+      { type: 'SPIN_PARTICIPANTS', actorId: holder?.id ?? '' },
+      context,
+    ).state;
+  }
+
+  const selectedId = current.session.selectedParticipantId;
+  current = apply(
+    current,
+    { type: 'SPIN_CHALLENGE', actorId: selectedId ?? '' },
+    context,
+  ).state;
+
+  return apply(
+    current,
+    {
+      type: 'RESOLVE_CHALLENGE',
+      assignmentId: current.session.activeChallengeAssignmentId ?? '',
+      resolution: 'COMPLETED',
+    },
+    context,
+  ).state;
 }
 
 describe('motor de juego', () => {
@@ -243,6 +276,51 @@ describe('motor de juego', () => {
     expect(finished.state.session.status).toBe('FINISHED');
     expect(finished.state.session.phase).toBeNull();
     expect(finished.events.map((event) => event.type)).toContain('game:finished');
+  });
+
+  it('completa una ronda cuando todos participaron y comienza la siguiente', () => {
+    const context = createContext(900);
+    const started = apply(
+      makeState({ participants: ['p1', 'p2'], totalRounds: 2 }),
+      { type: 'START_GAME' },
+      context,
+    );
+
+    expect(started.state.session.currentRound).toBe(1);
+
+    const afterFirstTurn = playTurn(started.state, context);
+    expect(afterFirstTurn.session.currentRound).toBe(1);
+    expect(afterFirstTurn.session.phase).toBe('SPIN_CHALLENGE');
+
+    const afterSecondTurn = playTurn(afterFirstTurn, context);
+    expect(afterSecondTurn.session.status).toBe('PLAYING');
+    expect(afterSecondTurn.session.currentRound).toBe(2);
+    expect(afterSecondTurn.session.phase).toBe('SPIN_PARTICIPANTS');
+    expect(
+      eligibleParticipants(afterSecondTurn).map((participant) => participant.id),
+    ).toEqual(['p1', 'p2']);
+    expect(
+      afterSecondTurn.activations.some(
+        (activation) => activation.roundNumber === 2,
+      ),
+    ).toBe(true);
+  });
+
+  it('finaliza el juego al agotar las rondas configuradas', () => {
+    const context = createContext(950);
+    const started = apply(
+      makeState({ participants: ['p1', 'p2'], totalRounds: 2 }),
+      { type: 'START_GAME' },
+      context,
+    );
+
+    const roundOne = playTurn(playTurn(started.state, context), context);
+    expect(roundOne.session.currentRound).toBe(2);
+
+    const roundTwo = playTurn(playTurn(roundOne, context), context);
+    expect(roundTwo.session.status).toBe('FINISHED');
+    expect(roundTwo.session.phase).toBeNull();
+    expect(roundTwo.session.currentRound).toBe(2);
   });
 
   it('la pausa bloquea giros y reanudar conserva la fase', () => {

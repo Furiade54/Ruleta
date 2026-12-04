@@ -33,6 +33,8 @@ export function toGameState(session: SessionWithRelations): GameState {
       selectedParticipantId: session.selectedParticipantId,
       activeChallengeAssignmentId: session.activeChallengeAssignmentId,
       version: session.version,
+      totalRounds: session.totalRounds,
+      currentRound: session.currentRound,
     },
     participants: session.participants.map((participant) => ({
       id: participant.id,
@@ -49,6 +51,7 @@ export function toGameState(session: SessionWithRelations): GameState {
         id: activation.id,
         turnId: activation.turnId,
         activationNumber: activation.activationNumber,
+        roundNumber: activation.roundNumber,
         status: activation.status as TurnActivationStatus,
       })),
     ),
@@ -87,6 +90,8 @@ function toSnapshot(session: SessionWithRelations): SessionSnapshot {
       status: session.status as SessionStatus,
       phase: session.phase as SessionPhase | null,
       version: session.version,
+      totalRounds: session.totalRounds,
+      currentRound: session.currentRound,
     },
     participants: session.participants.map((participant) => ({
       id: participant.id,

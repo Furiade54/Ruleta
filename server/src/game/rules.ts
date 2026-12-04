@@ -2,16 +2,36 @@ import type { Challenge, GameState, Participant, Turn } from './types';
 
 const RESOLVED_STATUSES = new Set(['COMPLETED', 'SKIPPED']);
 
-export function hasResolvedAssignment(state: GameState, participantId: string): boolean {
-  return state.assignments.some(
-    (assignment) =>
-      assignment.participantId === participantId &&
-      RESOLVED_STATUSES.has(assignment.status),
+export function hasResolvedAssignmentInCurrentRound(
+  state: GameState,
+  participantId: string,
+): boolean {
+  const resolvedActivationIds = new Set(
+    state.assignments
+      .filter(
+        (assignment) =>
+          assignment.participantId === participantId &&
+          RESOLVED_STATUSES.has(assignment.status),
+      )
+      .map((assignment) => assignment.turnActivationId),
+  );
+
+  if (resolvedActivationIds.size === 0) {
+    return false;
+  }
+
+  return state.activations.some(
+    (activation) =>
+      activation.roundNumber === state.session.currentRound &&
+      resolvedActivationIds.has(activation.id),
   );
 }
 
 export function isEligible(state: GameState, participant: Participant): boolean {
-  return participant.isActive && !hasResolvedAssignment(state, participant.id);
+  return (
+    participant.isActive &&
+    !hasResolvedAssignmentInCurrentRound(state, participant.id)
+  );
 }
 
 export function eligibleParticipants(state: GameState): Participant[] {

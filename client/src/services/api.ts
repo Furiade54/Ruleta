@@ -4,7 +4,7 @@ import type {
   SessionStatus,
 } from '@ruleta/shared';
 
-export const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:3001';
+export const API_URL = import.meta.env.VITE_API_URL ?? '';
 
 export class ApiError extends Error {
   constructor(
@@ -66,12 +66,34 @@ export interface RegisteredParticipant {
   accessToken: string;
 }
 
-export async function createSession(name: string): Promise<CreatedSession> {
+export async function createSession(
+  name: string,
+  totalRounds: number,
+): Promise<CreatedSession> {
   return request<CreatedSession>('/api/sessions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name }),
+    body: JSON.stringify({ name, totalRounds }),
   });
+}
+
+export async function updateSessionRounds(
+  code: string,
+  organizerToken: string,
+  totalRounds: number,
+): Promise<SessionSnapshot> {
+  const data = await request<{ snapshot: SessionSnapshot }>(
+    `/api/sessions/${encodeURIComponent(code)}`,
+    {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${organizerToken}`,
+      },
+      body: JSON.stringify({ totalRounds }),
+    },
+  );
+  return data.snapshot;
 }
 
 export async function getSessionSnapshot(

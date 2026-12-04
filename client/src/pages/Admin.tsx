@@ -18,6 +18,7 @@ import {
   createSession,
   getSessionSnapshot,
   setChallengeActive,
+  updateSessionRounds,
 } from '../services/api';
 import { connectToSession } from '../services/socket';
 import {
@@ -44,6 +45,7 @@ export default function Admin() {
     loadOrganizerSession(),
   );
   const [sessionName, setSessionName] = useState('Cumpleaños de María Paz');
+  const [totalRoundsInput, setTotalRoundsInput] = useState(3);
   const [snapshot, setSnapshot] = useState<SessionSnapshot | null>(null);
   const [challengeTitle, setChallengeTitle] = useState('');
   const [challengeCategory, setChallengeCategory] = useState('');
@@ -119,7 +121,7 @@ export default function Admin() {
     setBusy(true);
     setError(null);
     try {
-      const created = await createSession(sessionName);
+      const created = await createSession(sessionName, totalRoundsInput);
       const stored: OrganizerSession = {
         code: created.session.code,
         name: created.session.name,
@@ -170,6 +172,32 @@ export default function Admin() {
         !challenge.isActive,
       );
       await refresh();
+    } catch (caught) {
+      setError(toMessage(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleChangeRounds(delta: number) {
+    if (!organizer || !snapshot) {
+      return;
+    }
+
+    const next = snapshot.session.totalRounds + delta;
+    if (next < snapshot.session.currentRound || next > 20) {
+      return;
+    }
+
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await updateSessionRounds(
+        organizer.code,
+        organizer.token,
+        next,
+      );
+      setSnapshot(updated);
     } catch (caught) {
       setError(toMessage(caught));
     } finally {
@@ -319,6 +347,26 @@ export default function Admin() {
                 onChange={(event) => setSessionName(event.target.value)}
                 className="mt-2 w-full rounded-2xl border border-white/10 bg-slate-900/80 px-4 py-3 text-white outline-none ring-amber-300/50 focus:ring-2"
               />
+            </label>
+
+            <label className="mt-4 block text-sm font-semibold text-slate-200">
+              Rondas del juego
+              <input
+                type="number"
+                min={1}
+                max={20}
+                value={totalRoundsInput}
+                onChange={(event) =>
+                  setTotalRoundsInput(
+                    Math.min(20, Math.max(1, Number(event.target.value) || 1)),
+                  )
+                }
+                className="mt-2 w-full rounded-2xl border border-white/10 bg-slate-900/80 px-4 py-3 text-white outline-none ring-amber-300/50 focus:ring-2"
+              />
+              <span className="mt-1 block text-xs font-normal text-slate-500">
+                Cada ronda termina cuando todos los participantes hayan tenido su
+                turno.
+              </span>
             </label>
 
             <button
@@ -617,10 +665,62 @@ export default function Admin() {
             </button>
           </div>
 
+          {snapshot ? (
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-slate-950/40 p-5">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.25em] text-slate-500">
+                  Rondas
+                </p>
+                <p className="mt-1 text-sm text-slate-300">
+                  Ronda actual{' '}
+                  <strong className="text-white">
+                    {snapshot.session.currentRound}
+                  </strong>{' '}
+                  de{' '}
+                  <strong className="text-white">
+                    {snapshot.session.totalRounds}
+                  </strong>
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Una ronda se cumple cuando todos los participantes han tenido su
+                  turno.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleChangeRounds(-1)}
+                  disabled={
+                    busy ||
+                    status === 'FINISHED' ||
+                    snapshot.session.totalRounds <=
+                      snapshot.session.currentRound
+                  }
+                  className="rounded-xl border border-white/15 px-4 py-2 text-sm font-semibold text-white transition hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Quitar ronda
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleChangeRounds(1)}
+                  disabled={
+                    busy ||
+                    status === 'FINISHED' ||
+                    snapshot.session.totalRounds >= 20
+                  }
+                  className="rounded-xl border border-amber-300/30 px-4 py-2 text-sm font-semibold text-amber-200 transition hover:bg-amber-400/10 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  + Agregar ronda
+                </button>
+              </div>
+            </div>
+          ) : null}
+
           {snapshot?.session.status === 'PLAYING' ? (
             <div className="mt-6 rounded-2xl border border-white/10 bg-slate-950/40 p-5">
               <p className="text-xs font-semibold uppercase tracking-[0.25em] text-slate-500">
-                Ronda actual
+                Ronda {snapshot.session.currentRound} de{' '}
+                {snapshot.session.totalRounds}
               </p>
               <p className="mt-2 text-sm text-slate-300">
                 Turno de{' '}

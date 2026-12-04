@@ -14,6 +14,8 @@ model Session {
   status                      String   @default("WAITING")
   phase                       String?
   version                     Int      @default(0)
+  totalRounds                 Int      @default(1)
+  currentRound                Int      @default(1)
   organizerTokenHash          String   @unique
   currentTurnActivationId     String?
   selectedParticipantId       String?
@@ -64,6 +66,7 @@ model TurnActivation {
   id               String    @id @default(cuid())
   turnId           String
   activationNumber Int
+  roundNumber      Int       @default(1)
   status           String    @default("ACTIVE")
   startedAt        DateTime  @default(now())
   completedAt      DateTime?

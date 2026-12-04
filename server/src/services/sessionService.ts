@@ -1,9 +1,11 @@
 import { prisma } from '../lib/prisma';
 import { generateSecret, generateSessionCode, hashToken } from '../lib/tokens';
 import { HttpError } from '../http/errors';
+import { buildSnapshotByCode } from './gameSnapshot';
 import {
   emitGameUpdated,
   emitParticipantRegistered,
+  emitSnapshot,
 } from '../realtime/hub';
 
 const REGISTRATION_OPEN_STATUSES = new Set(['WAITING', 'READY']);
@@ -27,7 +29,10 @@ function normalizeCode(code: string): string {
   return code.trim().toUpperCase();
 }
 
-export async function createSession(input: { name?: string }) {
+export async function createSession(input: {
+  name?: string;
+  totalRounds?: number;
+}) {
   const name = normalizeName(input.name ?? 'Ruleta Familiar', 80, 'El nombre de la sesión');
 
   let code = generateSessionCode();
@@ -44,11 +49,46 @@ export async function createSession(input: { name?: string }) {
     data: {
       code,
       name,
+      totalRounds: input.totalRounds ?? 1,
       organizerTokenHash: hashToken(organizerToken),
     },
   });
 
   return { session, organizerToken };
+}
+
+export async function updateSessionRounds(
+  code: string,
+  token: string,
+  totalRounds: number,
+) {
+  const session = await authenticateOrganizer(code, token);
+
+  if (session.status === 'FINISHED') {
+    throw new HttpError(
+      409,
+      'SESSION_FINISHED',
+      'La sesión ya está finalizada.',
+    );
+  }
+
+  if (totalRounds < session.currentRound) {
+    throw new HttpError(
+      400,
+      'INVALID_ROUNDS',
+      `No puedes configurar menos rondas que la ronda actual (${session.currentRound}).`,
+    );
+  }
+
+  await prisma.session.update({
+    where: { id: session.id },
+    data: { totalRounds },
+  });
+
+  const snapshot = await buildSnapshotByCode(session.code);
+  emitSnapshot(session.id, snapshot);
+
+  return snapshot;
 }
 
 export async function getSessionByCode(code: string) {

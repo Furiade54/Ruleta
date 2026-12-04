@@ -7,8 +7,7 @@ import {
 } from '@ruleta/shared';
 import { ApiError } from './api';
 
-export const SOCKET_URL =
-  import.meta.env.VITE_SOCKET_URL ?? 'http://localhost:3001';
+export const SOCKET_URL = import.meta.env.VITE_SOCKET_URL ?? '';
 
 interface JoinResponse {
   ok: boolean;
@@ -23,7 +22,7 @@ export function connectToSession(
   payload: SessionJoinPayload,
 ): Promise<{ socket: Socket; snapshot: SessionSnapshot }> {
   return new Promise((resolve, reject) => {
-    const socket = io(SOCKET_URL, {
+    const socket = io(SOCKET_URL || undefined, {
       transports: ['websocket'],
     });
 
